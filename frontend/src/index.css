@@ -530,3 +530,7 @@ button { color: inherit; }
 .buy-live-button:hover:enabled { background: #b8392c; border-color: #b8392c; }
 .quick-buy-confirm { margin-top: 13px; }
 .scalp-model-note { margin: 13px 0 0; padding: 10px 12px; border: 1px solid #e0d2a8; border-radius: 5px; background: #fbf4e2; color: #775d0d; font: 10px/1.6 'DM Mono', monospace; }
+.side-buy { background: #cce9de; border-color: #8fc9b2; color: #116d56; }
+.side-sell { background: #f6d3c6; border-color: #e0a797; color: #a22f27; }
+.live-sell { background: #a22f27; border-color: #a22f27; }
+.live-sell:hover:enabled { background: #8c261f; border-color: #8c261f; }

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import axios from 'axios';
 import OptionChain from './OptionChain';
 import PositionMonitor from './PositionMonitor';
+import OrderTicket from './OrderTicket';
 
 const API = 'http://localhost:5001/api';
 const TIMEFRAMES = [['1m', '1 MIN'], ['3m', '3 MIN'], ['5m', '5 MIN'], ['15m', '15 MIN']];
@@ -234,6 +235,7 @@ export default function OptionsScalper() {
   const [taking, setTaking] = useState(false);
   const [buying, setBuying] = useState(false);
   const [liveResult, setLiveResult] = useState(null);
+  const [connected, setConnected] = useState(false);
   const [positionsToken, setPositionsToken] = useState(0);
   const [risk, setRisk] = useState(null);
   const latest = useRef(0);
@@ -349,6 +351,12 @@ export default function OptionsScalper() {
   // A result belongs to the signal it was sent from, not to whatever is on screen next.
   useEffect(() => { setLiveResult(null); }, [underlying, timeframe]);
 
+  useEffect(() => {
+    axios.get(`${API}/health`)
+      .then((response) => setConnected(Boolean(response.data.broker_connected)))
+      .catch(() => setConnected(false));
+  }, []);
+
   useEffect(() => { loadSignal(); }, [loadSignal]);
   useEffect(() => { loadScan(); }, [loadScan]);
 
@@ -429,6 +437,17 @@ export default function OptionsScalper() {
               liveResult={liveResult}
             />
           ) : null}
+
+          {/* Always here, whatever the engine thinks. A desk that says "stand
+              aside" and offers no way to act is a desk you have to leave. */}
+          <OrderTicket
+            underlying={underlying}
+            connected={connected}
+            preset={signal && signal.action !== 'WAIT' ? signal : null}
+            eyebrow="QUICK TICKET"
+            heading="Buy or sell this leg"
+            onPlaced={() => setPositionsToken((value) => value + 1)}
+          />
         </div>
 
         <aside className="secondary-column">
