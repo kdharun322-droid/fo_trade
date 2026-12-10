@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import OptionChain from './OptionChain';
+import PositionMonitor from './PositionMonitor';
 
 const API = 'http://localhost:5001/api';
 const TIMEFRAMES = [['1m', '1 MIN'], ['3m', '3 MIN'], ['5m', '5 MIN'], ['15m', '15 MIN']];
@@ -13,7 +14,7 @@ function Countdown({ seconds }) {
   return <span className="scalp-countdown" title="Seconds until the next automatic refresh">{seconds}s</span>;
 }
 
-function SignalCard({ signal }) {
+function SignalCard({ signal, lots, onLotsChange, onTake, taking }) {
   if (signal.action === 'WAIT') {
     return (
       <section className="market-card scalp-wait">
@@ -118,6 +119,27 @@ function SignalCard({ signal }) {
           {signal.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
         </ul>
       )}
+
+      <div className="take-trade">
+        <label>
+          <span className="small-label">LOTS</span>
+          <input type="number" min="1" value={lots} onChange={(event) => onLotsChange(event.target.value)} />
+        </label>
+        <div className="take-outlay">
+          <span className="small-label">OUTLAY</span>
+          <strong>{`₹${(signal.capital_required * Number(lots || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong>
+        </div>
+        <div className="take-outlay">
+          <span className="small-label">AT RISK</span>
+          <strong className="negative">{`₹${(signal.max_loss * Number(lots || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong>
+        </div>
+        <button className="ticket-button take-button" onClick={onTake} disabled={taking}>
+          {taking ? 'Tracking…' : 'Track this leg'}
+        </button>
+      </div>
+      <p className="chain-footnote">
+        Tracking only watches the leg against its stop and target. It does not send an order.
+      </p>
     </section>
   );
 }
@@ -132,6 +154,9 @@ export default function OptionsScalper() {
   const [loading, setLoading] = useState(true);
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [tick, setTick] = useState(10);
+  const [lots, setLots] = useState(1);
+  const [taking, setTaking] = useState(false);
+  const [positionsToken, setPositionsToken] = useState(0);
   const latest = useRef(0);
 
   const refreshSeconds = timeframe === '1m' ? 10 : timeframe === '3m' ? 20 : 30;
@@ -171,6 +196,32 @@ export default function OptionsScalper() {
       setScanRows([]);
     }
   }, [watchlist, timeframe]);
+
+  const takeTrade = useCallback(async () => {
+    if (!signal || signal.action === 'WAIT') return;
+    setTaking(true);
+    setError('');
+    try {
+      await axios.post(`${API}/positions/open`, {
+        underlying: signal.underlying,
+        strike: signal.strike,
+        option_type: signal.option_type,
+        expiry: signal.expiry,
+        entry_premium: signal.entry_premium,
+        stop_premium: signal.stop_premium,
+        target_premium: signal.target_premium,
+        lot_size: signal.lot_size,
+        lots: Number(lots) || 1,
+        expected_hold_minutes: signal.expected_hold_minutes,
+        entry_score: signal.score,
+      });
+      setPositionsToken((value) => value + 1);
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Could not start tracking that leg.');
+    } finally {
+      setTaking(false);
+    }
+  }, [signal, lots]);
 
   useEffect(() => { loadSignal(); }, [loadSignal]);
   useEffect(() => { loadScan(); }, [loadScan]);
@@ -240,7 +291,13 @@ export default function OptionsScalper() {
           {loading && !signal ? (
             <div className="market-card chart-placeholder">Reading the tape…</div>
           ) : signal ? (
-            <SignalCard signal={signal} />
+            <SignalCard
+              signal={signal}
+              lots={lots}
+              onLotsChange={setLots}
+              onTake={takeTrade}
+              taking={taking}
+            />
           ) : null}
         </div>
 
@@ -281,6 +338,8 @@ export default function OptionsScalper() {
           </section>
         </aside>
       </div>
+
+      <PositionMonitor refreshToken={positionsToken} />
 
       <OptionChain underlying={underlying} />
     </main>

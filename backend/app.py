@@ -13,6 +13,7 @@ from data_fetcher import fetch_history, fetch_latest_quote
 from options_chain import build_chain, contract_spec, fno_universe
 from options_scalper import TIMEFRAMES, minutes_to_close, scalp_signal, scan
 from options_strategy import get_option_suggestions
+from position_monitor import close_position, history, open_position, snapshot
 from paper_trading import PaperTradingEngine
 from risk_manager import RiskManager
 from strategy import generate_signal
@@ -108,6 +109,58 @@ def options_scan():
 @app.route('/api/options/timeframes', methods=['GET'])
 def options_timeframes():
     return jsonify({'timeframes': list(TIMEFRAMES), 'default': '1m'})
+
+
+# --------------------------------------------------------------------------
+# Open positions
+# --------------------------------------------------------------------------
+
+@app.route('/api/positions', methods=['GET'])
+def positions():
+    try:
+        return jsonify(snapshot())
+    except Exception as error:
+        return _fail(str(error))
+
+
+@app.route('/api/positions/open', methods=['POST'])
+def positions_open():
+    try:
+        body = request.get_json(silent=True) or {}
+        return jsonify(open_position(
+            underlying=body['underlying'],
+            strike=body['strike'],
+            option_type=body['option_type'],
+            expiry=body['expiry'],
+            entry_premium=body['entry_premium'],
+            stop_premium=body['stop_premium'],
+            target_premium=body['target_premium'],
+            lot_size=body['lot_size'],
+            lots=int(body.get('lots', 1)),
+            tradingsymbol=body.get('tradingsymbol'),
+            expected_hold_minutes=body.get('expected_hold_minutes'),
+            entry_score=body.get('entry_score'),
+        ))
+    except KeyError as error:
+        return jsonify({'error': f'Missing field: {error.args[0]}'}), 400
+    except Exception as error:
+        return _fail(str(error), 400)
+
+
+@app.route('/api/positions/close', methods=['POST'])
+def positions_close():
+    try:
+        body = request.get_json(silent=True) or {}
+        return jsonify(close_position(body.get('id'), body.get('exit_premium')))
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 404
+    except Exception as error:
+        return _fail(str(error), 400)
+
+
+@app.route('/api/positions/history', methods=['GET'])
+def positions_history():
+    return jsonify(history())
 
 
 # --------------------------------------------------------------------------

@@ -1,0 +1,228 @@
+"""Track open option legs and say when to get out.
+
+A scalp rarely ends at the stop or the target. It ends because the move that
+justified the trade died, because theta started outrunning the move, or because
+the session is closing. This module watches for all of those, not just the levels.
+"""
+
+import itertools
+from datetime import datetime
+
+from data_fetcher import fetch_history, fetch_latest_quote
+from options_chain import black_scholes, days_to_expiry, implied_vol
+from options_scalper import SESSION_MINUTES, _read_momentum, _resample, minutes_to_close
+
+RATE = 0.065
+SQUARE_OFF_BUFFER = 5          # MIS positions are squared off by the broker near the close.
+DEAD_TRADE_MULTIPLE = 2.5      # Past this much of the expected hold with nothing to show, recycle.
+TRAIL_FRACTION = 0.7           # Most of the move is banked; protect it.
+
+_ids = itertools.count(1)
+_open = {}
+_closed = []
+
+
+MIN_TRADING_MINUTES = 10       # Black-Scholes theta diverges as time to expiry hits zero.
+
+
+def _years_to_expiry(expiry):
+    """Time to expiry in years, counting only the part of today still tradable.
+
+    Floored at a few minutes: an at-the-money option priced with no time left has
+    unbounded theta, which would report absurd decay on an expiry-day scalp.
+    """
+    days = days_to_expiry(expiry)
+    remaining_today = minutes_to_close() / SESSION_MINUTES
+    return max(days + remaining_today, MIN_TRADING_MINUTES / SESSION_MINUTES) / 365
+
+
+def open_position(underlying, strike, option_type, expiry, entry_premium,
+                  stop_premium, target_premium, lot_size, lots=1,
+                  tradingsymbol=None, expected_hold_minutes=None, entry_score=None):
+    """Register a leg that has been entered, anchoring the model to the actual fill."""
+    spot = fetch_latest_quote(underlying)["price"]
+    years = _years_to_expiry(expiry)
+    iv = implied_vol(spot, float(strike), years, RATE, float(entry_premium), option_type)
+
+    position = {
+        "id": f"POS{next(_ids)}",
+        "underlying": underlying.upper(),
+        "strike": float(strike),
+        "option_type": option_type,
+        "expiry": expiry,
+        "tradingsymbol": tradingsymbol,
+        "entry_premium": round(float(entry_premium), 2),
+        "stop_premium": round(float(stop_premium), 2),
+        "target_premium": round(float(target_premium), 2),
+        "lot_size": int(lot_size),
+        "lots": int(lots),
+        "quantity": int(lot_size) * int(lots),
+        "entry_spot": spot,
+        "entry_iv": iv,
+        "entry_years": years,
+        "entry_score": entry_score,
+        "expected_hold_minutes": expected_hold_minutes,
+        "opened_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    _open[position["id"]] = position
+    return position
+
+
+def _live_premium(position, spot):
+    """Re-price the leg, preferring a traded quote over the model."""
+    from data_fetcher import _kite_client
+
+    client = _kite_client()
+    if client is not None and position.get("tradingsymbol"):
+        exchange = "BFO" if position["underlying"] in {"SENSEX", "BANKEX"} else "NFO"
+        key = f"{exchange}:{position['tradingsymbol']}"
+        try:
+            quote = client.quote(key).get(key)
+            if quote and quote.get("last_price"):
+                return round(float(quote["last_price"]), 2), "Kite live"
+        except Exception:
+            pass
+
+    greeks = black_scholes(spot, position["strike"], _years_to_expiry(position["expiry"]),
+                           RATE, position["entry_iv"], position["option_type"])
+    return greeks["premium"], "Black-Scholes estimate"
+
+
+def _verdict(position, premium, momentum, minutes_in, left):
+    """Decide whether to stay in, and say why in a trader's words."""
+    entry = position["entry_premium"]
+    stop = position["stop_premium"]
+    target = position["target_premium"]
+    is_call = position["option_type"] == "CE"
+    expected = position["expected_hold_minutes"] or 5
+
+    if premium <= stop:
+        return "EXIT", "critical", "Stop hit. Take the loss as planned."
+    if premium >= target:
+        return "EXIT", "good", "Target hit. Book it."
+    if left is not None and 0 < left <= SQUARE_OFF_BUFFER:
+        return "EXIT", "critical", f"{left} minutes to the close. Square off before the broker does it for you."
+
+    # The setup that justified the trade has turned over.
+    score = momentum["score"]
+    turned = (is_call and score <= -3) or (not is_call and score >= 3)
+    if turned and not momentum.get("choppy"):
+        return "EXIT", "warning", "The move that got you in has reversed. Leave, do not wait for the stop."
+
+    if minutes_in > expected * DEAD_TRADE_MULTIPLE and premium <= entry:
+        return "EXIT", "warning", "Dead trade. Theta is the only thing moving. Recycle the capital."
+
+    if premium >= entry + TRAIL_FRACTION * (target - entry):
+        return "TRAIL", "good", "Most of the move is in. Pull the stop to your entry and let the rest run."
+
+    if premium > entry:
+        return "HOLD", "good", "Working. Leave the stop where it is."
+    return "HOLD", "neutral", "Still in the noise. The stop is doing its job."
+
+
+def snapshot():
+    """Current state and an exit verdict for every open leg."""
+    if not _open:
+        return {"positions": [], "totals": None, "as_of": datetime.now().isoformat(timespec="seconds")}
+
+    left = minutes_to_close()
+    spots, momenta = {}, {}
+    rows = []
+
+    for position in list(_open.values()):
+        underlying = position["underlying"]
+        try:
+            if underlying not in spots:
+                spots[underlying] = fetch_latest_quote(underlying)["price"]
+                frame = _resample(fetch_history(underlying, period="1d", interval="1m"), 1)
+                momenta[underlying] = _read_momentum(frame)
+        except Exception as error:
+            rows.append({**position, "error": str(error)})
+            continue
+
+        spot = spots[underlying]
+        momentum = momenta[underlying]
+        premium, source = _live_premium(position, spot)
+
+        quantity = position["quantity"]
+        entry = position["entry_premium"]
+        pnl = (premium - entry) * quantity
+        minutes_in = max((datetime.now() - datetime.fromisoformat(position["opened_at"])).total_seconds() / 60, 0)
+
+        years = _years_to_expiry(position["expiry"])
+        greeks = black_scholes(spot, position["strike"], years, RATE,
+                               position["entry_iv"], position["option_type"])
+
+        # Decay actually suffered: revalue at the entry's time to expiry against the
+        # same spot, so the difference is time alone. Integrating the instantaneous
+        # theta instead would explode near expiry.
+        at_entry_clock = black_scholes(spot, position["strike"], position.get("entry_years", years),
+                                       RATE, position["entry_iv"], position["option_type"])
+        theta_paid = max(at_entry_clock["premium"] - greeks["premium"], 0) * quantity
+        delta = abs(greeks["delta"]) or 0.01
+        action, tone, note = _verdict(position, premium, momentum, minutes_in, left)
+
+        rows.append({
+            **position,
+            "spot": spot,
+            "premium": premium,
+            "premium_source": source,
+            "pnl": round(pnl, 2),
+            "pnl_percent": round((premium / entry - 1) * 100, 2) if entry else 0,
+            "to_stop": round(premium - position["stop_premium"], 2),
+            "to_target": round(position["target_premium"] - premium, 2),
+            "spot_to_stop": round((premium - position["stop_premium"]) / delta, 1),
+            "spot_to_target": round((position["target_premium"] - premium) / delta, 1),
+            "theta_paid": round(theta_paid, 2),
+            "minutes_in": round(minutes_in, 1),
+            "minutes_to_close": left,
+            "momentum_score": momentum["score"],
+            "rsi": momentum["rsi"],
+            "action": action,
+            "tone": tone,
+            "note": note,
+        })
+
+    live = [row for row in rows if "error" not in row]
+    totals = {
+        "open": len(live),
+        "pnl": round(sum(row["pnl"] for row in live), 2),
+        "capital": round(sum(row["entry_premium"] * row["quantity"] for row in live), 2),
+        "at_risk": round(sum((row["entry_premium"] - row["stop_premium"]) * row["quantity"] for row in live), 2),
+        "needs_action": sum(1 for row in live if row["action"] == "EXIT"),
+    } if live else None
+
+    return {"positions": rows, "totals": totals, "as_of": datetime.now().isoformat(timespec="seconds")}
+
+
+def close_position(position_id, exit_premium=None):
+    """Close a leg and move it to history with its realised P&L."""
+    position = _open.pop(position_id, None)
+    if position is None:
+        raise ValueError(f"{position_id} is not an open position.")
+
+    if exit_premium is None:
+        spot = fetch_latest_quote(position["underlying"])["price"]
+        exit_premium = _live_premium(position, spot)[0]
+
+    exit_premium = round(float(exit_premium), 2)
+    record = {
+        **position,
+        "exit_premium": exit_premium,
+        "pnl": round((exit_premium - position["entry_premium"]) * position["quantity"], 2),
+        "pnl_percent": round((exit_premium / position["entry_premium"] - 1) * 100, 2),
+        "closed_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    _closed.append(record)
+    return record
+
+
+def history():
+    realised = sum(row["pnl"] for row in _closed)
+    wins = [row for row in _closed if row["pnl"] > 0]
+    return {
+        "trades": list(reversed(_closed)),
+        "realised_pnl": round(realised, 2),
+        "count": len(_closed),
+        "win_rate": round(len(wins) / len(_closed) * 100, 1) if _closed else 0,
+    }

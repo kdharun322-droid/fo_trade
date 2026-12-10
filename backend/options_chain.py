@@ -42,8 +42,12 @@ def _norm_pdf(x):
     return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
 
 
-def black_scholes(spot, strike, years, rate, iv, option_type):
-    """Price an option and return its greeks. Falls back to intrinsic value at expiry."""
+def black_scholes(spot, strike, years, rate, iv, option_type, floor=0.05):
+    """Price an option and return its greeks.
+
+    `floor` keeps quoted premiums at a tradable tick; pass 0 when solving for
+    implied vol, where a floored price would break the monotonicity bisection needs.
+    """
     years = max(float(years), 1.0 / (365 * 24 * 6))
     iv = max(float(iv), 0.01)
     if spot <= 0 or strike <= 0:
@@ -65,12 +69,33 @@ def black_scholes(spot, strike, years, rate, iv, option_type):
         theta = (-(spot * _norm_pdf(d1) * iv) / (2 * math.sqrt(years)) + rate * strike * discount * _norm_cdf(-d2)) / 365
 
     return {
-        "premium": round(max(premium, 0.05), 2),
+        "premium": round(max(premium, floor), 2),
         "delta": round(delta, 4),
         "gamma": round(gamma, 6),
         "theta": round(theta, 3),
         "vega": round(vega, 3),
     }
+
+
+def implied_vol(spot, strike, years, rate, premium, option_type):
+    """Back the volatility out of a traded premium so re-pricing starts from the fill.
+
+    Without this a position registered at its actual fill would jump in value the
+    moment the monitor re-prices it at some assumed vol.
+    """
+    premium = float(premium)
+    intrinsic = max(spot - strike, 0) if option_type == "CE" else max(strike - spot, 0)
+    if premium <= intrinsic or premium <= 0.05:
+        return 0.18
+
+    low, high = 0.01, 5.0
+    for _ in range(64):
+        mid = (low + high) / 2
+        if black_scholes(spot, strike, years, rate, mid, option_type, floor=0)["premium"] < premium:
+            low = mid
+        else:
+            high = mid
+    return round((low + high) / 2, 4)
 
 
 def _kite_contracts(underlying):
