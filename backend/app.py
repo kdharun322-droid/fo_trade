@@ -13,7 +13,7 @@ from data_fetcher import fetch_history, fetch_latest_quote
 from options_chain import build_chain, contract_spec, fno_universe
 from options_scalper import TIMEFRAMES, minutes_to_close, scalp_signal, scan
 from options_strategy import get_option_suggestions
-from position_monitor import close_position, history, open_position, snapshot
+from position_monitor import close_position, drop_position, history, open_position, snapshot
 from paper_trading import PaperTradingEngine
 from risk_manager import RiskManager
 from strategy import generate_signal
@@ -152,6 +152,18 @@ def positions_close():
     try:
         body = request.get_json(silent=True) or {}
         return jsonify(close_position(body.get('id'), body.get('exit_premium')))
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 404
+    except Exception as error:
+        return _fail(str(error), 400)
+
+
+@app.route('/api/positions/discard', methods=['POST'])
+def positions_discard():
+    """Remove a leg without recording a trade, for one that was never really open."""
+    try:
+        body = request.get_json(silent=True) or {}
+        return jsonify({'discarded': drop_position(body.get('id'))['id']})
     except ValueError as error:
         return jsonify({'error': str(error)}), 404
     except Exception as error:

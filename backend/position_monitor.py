@@ -6,7 +6,12 @@ the session is closing. This module watches for all of those, not just the level
 """
 
 import itertools
-from datetime import datetime
+import json
+import logging
+import os
+import threading
+from datetime import date, datetime
+from pathlib import Path
 
 from data_fetcher import fetch_history, fetch_latest_quote
 from options_chain import black_scholes, days_to_expiry, implied_vol
@@ -16,13 +21,70 @@ RATE = 0.065
 SQUARE_OFF_BUFFER = 5          # MIS positions are squared off by the broker near the close.
 DEAD_TRADE_MULTIPLE = 2.5      # Past this much of the expected hold with nothing to show, recycle.
 TRAIL_FRACTION = 0.7           # Most of the move is banked; protect it.
+MIN_TRADING_MINUTES = 10       # Black-Scholes theta diverges as time to expiry hits zero.
+HISTORY_LIMIT = 500
+
+STORE = Path(os.getenv('POSITIONS_FILE') or Path(__file__).with_name('positions.json'))
 
 _ids = itertools.count(1)
 _open = {}
 _closed = []
+_lock = threading.Lock()
 
 
-MIN_TRADING_MINUTES = 10       # Black-Scholes theta diverges as time to expiry hits zero.
+def _save():
+    """Write through to disk atomically so a crash mid-write cannot truncate the book."""
+    payload = {'open': list(_open.values()), 'closed': _closed[-HISTORY_LIMIT:]}
+    temporary = STORE.with_suffix('.tmp')
+    try:
+        temporary.write_text(json.dumps(payload, indent=2))
+        temporary.replace(STORE)
+    except OSError as error:
+        logging.warning('Could not persist positions to %s: %s', STORE, error)
+
+
+def _load():
+    """Restore the book, leaving it empty if the file is missing or unreadable."""
+    global _closed, _ids
+    if not STORE.exists():
+        return
+    try:
+        payload = json.loads(STORE.read_text())
+    except (OSError, ValueError) as error:
+        logging.warning('Ignoring unreadable position file %s: %s', STORE, error)
+        return
+
+    _open.clear()
+    for position in payload.get('open', []):
+        _open[position['id']] = position
+    _closed = payload.get('closed', [])
+
+    used = [int(key[3:]) for key in _open if key[3:].isdigit()]
+    used += [int(row['id'][3:]) for row in _closed if row.get('id', '')[3:].isdigit()]
+    _ids = itertools.count(max(used, default=0) + 1)
+
+
+def _stale_reason(position):
+    """Why a restored leg cannot still be open, if it cannot.
+
+    An intraday leg does not survive the session: the broker squares it off. A
+    restored position from an earlier day is therefore a bookkeeping leftover,
+    and pricing it as live would be worse than saying nothing.
+    """
+    today = date.today()
+    try:
+        opened = datetime.fromisoformat(position['opened_at']).date()
+    except (KeyError, ValueError):
+        opened = today
+
+    if days_to_expiry(position.get('expiry')) == 0 and str(position.get('expiry')) < today.isoformat():
+        return f"This contract expired on {position['expiry']}."
+    if opened < today:
+        return f"Opened on {opened.isoformat()}, before today's session."
+    return None
+
+
+_load()
 
 
 def _years_to_expiry(expiry):
@@ -64,7 +126,19 @@ def open_position(underlying, strike, option_type, expiry, entry_premium,
         "expected_hold_minutes": expected_hold_minutes,
         "opened_at": datetime.now().isoformat(timespec="seconds"),
     }
-    _open[position["id"]] = position
+    with _lock:
+        _open[position["id"]] = position
+        _save()
+    return position
+
+
+def drop_position(position_id):
+    """Remove a leg without recording a trade, for one that was never really open."""
+    with _lock:
+        position = _open.pop(position_id, None)
+        if position is None:
+            raise ValueError(f"{position_id} is not an open position.")
+        _save()
     return position
 
 
@@ -130,6 +204,14 @@ def snapshot():
     rows = []
 
     for position in list(_open.values()):
+        stale = _stale_reason(position)
+        if stale:
+            rows.append({
+                **position, "stale": True, "action": "RECONCILE", "tone": "warning",
+                "note": f"{stale} Check the fill with your broker, then close or discard it here.",
+            })
+            continue
+
         underlying = position["underlying"]
         try:
             if underlying not in spots:
@@ -183,21 +265,23 @@ def snapshot():
             "note": note,
         })
 
-    live = [row for row in rows if "error" not in row]
+    live = [row for row in rows if "error" not in row and not row.get("stale")]
     totals = {
         "open": len(live),
+        "stale": sum(1 for row in rows if row.get("stale")),
         "pnl": round(sum(row["pnl"] for row in live), 2),
         "capital": round(sum(row["entry_premium"] * row["quantity"] for row in live), 2),
         "at_risk": round(sum((row["entry_premium"] - row["stop_premium"]) * row["quantity"] for row in live), 2),
-        "needs_action": sum(1 for row in live if row["action"] == "EXIT"),
-    } if live else None
+        "needs_action": sum(1 for row in rows if row.get("action") in {"EXIT", "RECONCILE"}),
+    } if rows else None
 
     return {"positions": rows, "totals": totals, "as_of": datetime.now().isoformat(timespec="seconds")}
 
 
 def close_position(position_id, exit_premium=None):
     """Close a leg and move it to history with its realised P&L."""
-    position = _open.pop(position_id, None)
+    with _lock:
+        position = _open.get(position_id)
     if position is None:
         raise ValueError(f"{position_id} is not an open position.")
 
@@ -213,7 +297,10 @@ def close_position(position_id, exit_premium=None):
         "pnl_percent": round((exit_premium / position["entry_premium"] - 1) * 100, 2),
         "closed_at": datetime.now().isoformat(timespec="seconds"),
     }
-    _closed.append(record)
+    with _lock:
+        _open.pop(position_id, None)
+        _closed.append(record)
+        _save()
     return record
 
 

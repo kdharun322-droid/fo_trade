@@ -30,6 +30,53 @@ function LevelRail({ position }) {
   );
 }
 
+/** A leg restored from an earlier session cannot still be open, so it is reconciled, not priced. */
+function StaleRow({ position, onClose, onDiscard, busy }) {
+  const [exitPremium, setExitPremium] = useState('');
+
+  return (
+    <article className="position-card tone-warning position-stale">
+      <div className="position-head">
+        <div>
+          <h3>
+            {position.underlying} {whole(position.strike)} <em>{position.option_type}</em>
+            <small> · {position.lots} lot{position.lots > 1 ? 's' : ''} · entry {rupees(position.entry_premium)}</small>
+          </h3>
+          <p className="scalp-note">opened {position.opened_at?.replace('T', ' ')} · expiry {position.expiry}</p>
+        </div>
+      </div>
+
+      <div className="position-verdict verdict-warning">
+        <span className="verdict-tag">{position.action}</span>
+        <span>{position.note}</span>
+      </div>
+
+      <div className="stale-actions">
+        <label>
+          <span className="small-label">EXIT PREMIUM</span>
+          <input
+            type="number"
+            step="0.05"
+            placeholder="what you got"
+            value={exitPremium}
+            onChange={(event) => setExitPremium(event.target.value)}
+          />
+        </label>
+        <button
+          className="position-close"
+          disabled={busy || exitPremium === ''}
+          onClick={() => onClose(position, Number(exitPremium))}
+        >
+          Close and record
+        </button>
+        <button className="position-close discard-button" disabled={busy} onClick={() => onDiscard(position)}>
+          Discard
+        </button>
+      </div>
+    </article>
+  );
+}
+
 function PositionRow({ position, onClose, closing }) {
   if (position.error) {
     return (
@@ -111,13 +158,28 @@ export default function PositionMonitor({ refreshToken }) {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  const closePosition = async (position) => {
+  const closePosition = async (position, exitPremium) => {
     setClosing(position.id);
     try {
-      await axios.post(`${API}/positions/close`, { id: position.id, exit_premium: position.premium });
+      await axios.post(`${API}/positions/close`, {
+        id: position.id,
+        exit_premium: exitPremium ?? position.premium,
+      });
       await load();
     } catch (requestError) {
       setError(requestError.response?.data?.error || 'Could not close that leg.');
+    } finally {
+      setClosing('');
+    }
+  };
+
+  const discardPosition = async (position) => {
+    setClosing(position.id);
+    try {
+      await axios.post(`${API}/positions/discard`, { id: position.id });
+      await load();
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Could not discard that leg.');
     } finally {
       setClosing('');
     }
@@ -142,7 +204,8 @@ export default function PositionMonitor({ refreshToken }) {
           <div className="monitor-totals">
             <span>P&L <b className={totals.pnl >= 0 ? 'positive' : 'negative'}>{rupees(totals.pnl)}</b></span>
             <span>AT RISK <b>{rupees(totals.at_risk)}</b></span>
-            {needsAction && <span className="monitor-flag">{totals.needs_action} NEED ACTION</span>}
+            {totals.stale > 0 && <span className="monitor-flag">{totals.stale} TO RECONCILE</span>}
+            {needsAction && totals.stale === 0 && <span className="monitor-flag">{totals.needs_action} NEED ACTION</span>}
           </div>
         )}
       </div>
@@ -151,14 +214,22 @@ export default function PositionMonitor({ refreshToken }) {
 
       {positions.length > 0 && (
         <div className="position-list">
-          {positions.map((position) => (
+          {positions.map((position) => (position.stale ? (
+            <StaleRow
+              key={position.id}
+              position={position}
+              onClose={closePosition}
+              onDiscard={discardPosition}
+              busy={closing === position.id}
+            />
+          ) : (
             <PositionRow
               key={position.id}
               position={position}
               onClose={closePosition}
               closing={closing === position.id}
             />
-          ))}
+          )))}
         </div>
       )}
 

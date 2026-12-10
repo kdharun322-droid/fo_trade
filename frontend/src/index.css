@@ -365,6 +365,19 @@ button { color: inherit; }
   .position-stats { gap: 10px; }
 }
 
+.position-stale { background: #fffbf2; }
+.stale-actions { display: grid; grid-template-columns: 1fr auto auto; gap: 9px; align-items: end; margin-top: 12px; }
+.stale-actions label { display: grid; gap: 5px; }
+.stale-actions input { width: 100%; padding: 8px 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); font: 12px 'DM Mono', monospace; }
+.stale-actions .position-close { width: auto; margin: 0; padding: 9px 15px; }
+.discard-button { border-color: var(--line); color: var(--muted); }
+.discard-button:hover:enabled { background: var(--tomato); border-color: var(--tomato); color: #fff7e9; }
+
+@media (max-width: 560px) {
+  .stale-actions { grid-template-columns: 1fr 1fr; }
+  .stale-actions label { grid-column: 1 / -1; }
+}
+
 @media (max-width: 1080px) {
   .scalp-grid { grid-template-columns: minmax(0, 1.5fr) minmax(240px, .9fr); }
 }

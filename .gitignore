@@ -59,3 +59,7 @@ htmlcov/
 # Build output
 build/
 dist/
+
+# Your own trading book — never commit this
+backend/positions.json
+backend/positions.tmp
