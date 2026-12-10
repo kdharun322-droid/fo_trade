@@ -66,3 +66,4 @@ backend/positions.tmp
 
 # Recorded market data — yours, and it gets large
 backend/market_data/
+backend/logs/

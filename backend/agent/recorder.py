@@ -45,12 +45,15 @@ def market_is_open(moment=None):
     return MARKET_OPEN <= moment.time() <= MARKET_CLOSE
 
 
-def record_bars(symbol, store, period="1d", interval="1m"):
+def record_bars(symbol, store, period="7d", interval="1m"):
     """Append any minute bars not already held.
 
-    Deliberately re-fetches a whole day each time. The store drops what it has
-    already seen, so an outage backfills itself on the next pass with no state
-    to keep and nothing to reconcile by hand.
+    Deliberately re-fetches a whole week each time rather than a day. The store
+    drops what it has already seen, so the cost is a little bandwidth and the
+    return is that a laptop shut for a long weekend backfills every missed
+    session the moment it wakes, with no state to keep and nothing to reconcile
+    by hand. A week is as far back as free minute data goes, so this recovers
+    everything that is still recoverable.
     """
     frame = fetch_history(symbol, period=period, interval=interval)
     source = frame.attrs.get("data_source", "unknown")
