@@ -98,6 +98,8 @@ def record_chain(symbol, store, expiry=None, strikes_each_side=STRIKES_EACH_SIDE
 
     client = _kite_client()
     if client is None:
+        logging.info("No Kite credentials, so the chain and book are skipped for %s. "
+                     "Set ZERODHA_API_KEY and ZERODHA_ACCESS_TOKEN in backend/.env", symbol)
         return 0
 
     spec = contract_spec(symbol)
@@ -122,7 +124,16 @@ def record_chain(symbol, store, expiry=None, strikes_each_side=STRIKES_EACH_SIDE
     try:
         quotes = client.quote(keys)
     except Exception as error:
-        logging.warning("Chain snapshot failed for %s: %s", symbol, error)
+        # A Kite access token lasts one trading day, so the overwhelmingly
+        # likely cause here is an expired token rather than a broken feed.
+        # Said plainly, because an unattended recorder that quietly collects
+        # nothing for a month is the worst outcome available.
+        stale = any(word in str(error).lower()
+                    for word in ("token", "session", "unauthor", "forbidden", "403"))
+        logging.warning(
+            "Chain snapshot failed for %s: %s%s", symbol, error,
+            "  -- that reads like an expired access token. Kite tokens last one "
+            "trading day; refresh ZERODHA_ACCESS_TOKEN in backend/.env." if stale else "")
         return 0
 
     moment = datetime.now().isoformat(timespec="seconds")

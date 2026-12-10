@@ -3,6 +3,7 @@
     python -m agent.collect run         # loop through the session
     python -m agent.collect once        # a single pass, for cron or a test
     python -m agent.collect status      # what is on disk
+    python -m agent.collect check       # are the broker credentials working
 
 Left running, it polls through market hours and sleeps outside them. Nothing is
 kept in memory between passes, so stopping it costs at most the current minute
@@ -14,7 +15,7 @@ import sys
 import time
 from datetime import datetime
 
-from .recorder import market_is_open, run_once
+from .recorder import market_is_open, record_chain, run_once
 from .store import Store
 
 SYMBOLS = ["NIFTY", "BANKNIFTY"]
@@ -34,6 +35,65 @@ def status(store=None):
         print(f"{row['stream']:<8} {row['symbol']:<12} {row['sessions']:>9} "
               f"{row['records']:>10}  {row['first']:<12} {row['last']:<12}")
     print(f"\nStored under {store.root}")
+
+
+def check(symbol="NIFTY"):
+    """Say whether the broker credentials work, without ever printing them.
+
+    Worth its own command because the failure it catches is silent: a recorder
+    with no usable token collects bars happily and quietly skips the two streams
+    that are actually hard to get back.
+    """
+    import os
+
+    from . import ENV_FILE
+
+    print(f"env file   {ENV_FILE}  {'found' if ENV_FILE.exists() else 'MISSING'}")
+    key = os.getenv("ZERODHA_API_KEY") or os.getenv("KITE_API_KEY")
+    token = os.getenv("ZERODHA_ACCESS_TOKEN") or os.getenv("KITE_ACCESS_TOKEN")
+    print(f"api key    {'set' if key else 'NOT SET'}")
+    print(f"token      {'set' if token else 'NOT SET'}")
+    if not (key and token):
+        print("\nAdd both to backend/.env, then run this again.")
+        print("Bars are still being recorded; the chain and book are not.")
+        return False
+
+    from data_fetcher import _kite_client
+    client = _kite_client()
+    if client is None:
+        print("\nCredentials are set but no client could be built.")
+        return False
+
+    try:
+        profile = client.profile()
+        print(f"session    live, logged in as {profile.get('user_id', 'unknown')}")
+    except Exception as error:
+        print(f"session    REJECTED: {error}")
+        print("\nA Kite access token lasts one trading day. If this worked yesterday,")
+        print("generate a new one and replace ZERODHA_ACCESS_TOKEN in backend/.env.")
+        return False
+
+    store = Store()
+    try:
+        written = record_chain(symbol, store)
+    except Exception as error:
+        print(f"chain      FAILED: {error}")
+        return False
+
+    if written:
+        print(f"chain      working, {written} legs recorded for {symbol}")
+        day = datetime.now().date()
+        rows = [r for r in store.read("chain", symbol, day) if r.get("spread") is not None]
+        if rows:
+            spreads = sorted(r["spread_percent"] for r in rows if r.get("spread_percent"))
+            if spreads:
+                print(f"spreads    median {spreads[len(spreads)//2]}% of premium "
+                      f"across {len(spreads)} legs")
+                print("           (the backtests assume 2.0%, so this is worth comparing)")
+    else:
+        print(f"chain      no legs recorded. Outside market hours this is normal,")
+        print(f"           since quotes are only published while the market is open.")
+    return True
 
 
 def once(symbols=None, with_chain=True):
@@ -74,6 +134,8 @@ if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else "run"
     if command == "status":
         status()
+    elif command == "check":
+        sys.exit(0 if check() else 1)
     elif command == "once":
         once()
     elif command == "run":

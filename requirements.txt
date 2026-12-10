@@ -1,3 +1,8 @@
+# Install with:  pip install --only-binary=:all: -r requirements.txt
+# kiteconnect pins autobahn 19.11.2, which drags in a cryptography that pip
+# will try to build from source. That build needs Rust and OpenSSL headers and
+# fails on stock macOS. Wheels exist for every one of these, so forcing them
+# avoids the whole problem.
 Flask==2.3.0
 Flask-CORS==4.0.0
 kiteconnect==5.2.2
