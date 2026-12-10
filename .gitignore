@@ -63,3 +63,6 @@ dist/
 # Your own trading book — never commit this
 backend/positions.json
 backend/positions.tmp
+
+# Recorded market data — yours, and it gets large
+backend/market_data/
