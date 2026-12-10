@@ -119,6 +119,59 @@ def todays_trades():
     return [row for row in _closed if str(row.get("closed_at", ""))[:10] == today]
 
 
+_account_cache = {"at": 0.0, "value": None}
+ACCOUNT_TTL_SECONDS = 3
+
+
+def account_day(force=False):
+    """Today at the broker: what is booked, what is open, what can still be lost.
+
+    This is the account the cap is supposed to protect. The local book only
+    knows legs opened through this app, which on a day traded from Kite itself
+    is no legs at all, and a cap measured against an empty book reports a free
+    day on an account that is deeply down.
+
+    Cached for a few seconds because the monitor polls and Kite rate-limits;
+    None when there is no session, so the caller can fall back to the book.
+    """
+    import time as _time
+
+    now = _time.time()
+    if not force and _account_cache["value"] is not None \
+            and now - _account_cache["at"] < ACCOUNT_TTL_SECONDS:
+        return _account_cache["value"]
+    try:
+        import broker
+        book = broker.positions()
+    except Exception:
+        return None
+
+    legs = book["open"]
+    # What is still on the table, had every open leg gone to nothing. A long
+    # option loses its whole entry value, which is the same shape as the local
+    # book's "entry to stop" with the stop at zero. A short cannot be sized
+    # this way at all, so it is counted at the premium taken and flagged.
+    further = 0.0
+    unbounded = 0
+    for leg in legs:
+        if leg["quantity"] > 0:
+            further += leg["average_price"] * leg["quantity"]
+        else:
+            further += abs(leg["average_price"] * leg["quantity"])
+            unbounded += 1
+
+    value = {
+        "realised": book["totals"]["closed_pnl"],
+        "open_pnl": book["totals"]["open_pnl"],
+        "day": book["totals"]["pnl"],
+        "open_legs": len(legs),
+        "committed": round(further, 2),
+        "unbounded_legs": unbounded,
+    }
+    _account_cache.update({"at": now, "value": value})
+    return value
+
+
 def risk_state(pending_risk=0):
     """Where the day stands against its loss cap, and what is still allowed.
 
@@ -128,9 +181,21 @@ def risk_state(pending_risk=0):
     is risk you have taken, and a cap that only notices it after the loss lands
     is not a cap.
     """
-    realised = round(sum(row["pnl"] for row in todays_trades()), 2)
-    committed = round(sum(_leg_risk(position) for position in _open.values()
-                          if not _stale_reason(position)), 2)
+    account = account_day()
+    if account:
+        # The broker's day, which includes anything placed in Kite by hand.
+        booked = account["realised"]
+        open_pnl = account["open_pnl"]
+        realised = round(booked + open_pnl, 2)
+        committed = account["committed"]
+        source = "broker"
+    else:
+        booked = round(sum(row["pnl"] for row in todays_trades()), 2)
+        open_pnl = 0.0
+        realised = booked
+        committed = round(sum(_leg_risk(position) for position in _open.values()
+                              if not _stale_reason(position)), 2)
+        source = "book"
     cap = _settings["loss_cap"]
     enabled = _settings["cap_enabled"]
 
@@ -155,7 +220,12 @@ def risk_state(pending_risk=0):
     return {
         "cap": cap,
         "enabled": enabled,
+        "source": source,
+        "open_legs": (account or {}).get("open_legs", len(_open)),
+        "unbounded_legs": (account or {}).get("unbounded_legs", 0),
         "realised": realised,
+        "booked": booked,
+        "open_pnl": open_pnl,
         "committed": committed,
         "worst_case": worst_case,
         "headroom": max(headroom, 0),
@@ -289,8 +359,14 @@ def _verdict(position, premium, momentum, minutes_in, left):
 def snapshot():
     """Current state and an exit verdict for every open leg."""
     if not _open:
+        # Watching nothing is not the same as there being nothing. This is the
+        # path that used to render "Flat" over an account carrying a position.
+        empty_account = account_day()
+        if empty_account:
+            empty_account = {**empty_account, "untracked": empty_account["open_legs"]}
         return {"positions": [], "totals": None, "broker": broker_live(),
-                "risk": risk_state(), "as_of": datetime.now().isoformat(timespec="seconds")}
+                "account": empty_account, "risk": risk_state(),
+                "as_of": datetime.now().isoformat(timespec="seconds")}
 
     left = minutes_to_close()
     spots, momenta = {}, {}
@@ -368,8 +444,15 @@ def snapshot():
         "needs_action": sum(1 for row in rows if row.get("action") in {"EXIT", "RECONCILE"}),
     } if rows else None
 
+    account = account_day()
+    if account:
+        # How much of the real book this desk is not watching. A monitor that
+        # says "Flat" while the account carries a position is worse than one
+        # that admits it is only watching part of it.
+        account = {**account, "untracked": max(account["open_legs"] - len(live), 0)}
     return {"positions": rows, "totals": totals, "broker": broker_live(),
-            "risk": risk_state(), "as_of": datetime.now().isoformat(timespec="seconds")}
+            "account": account, "risk": risk_state(),
+            "as_of": datetime.now().isoformat(timespec="seconds")}
 
 
 def close_position(position_id, exit_premium=None):

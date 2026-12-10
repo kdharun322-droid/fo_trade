@@ -137,8 +137,16 @@ function RiskCap({ risk, onChange, saving }) {
       )}
 
       <p className="cap-reason">{risk.reason}</p>
+      <p className="cap-source">
+        {risk.source === 'broker'
+          ? `Measured on your Zerodha account, including anything placed in Kite itself` +
+            `${risk.open_legs ? ` · ${risk.open_legs} leg${risk.open_legs === 1 ? '' : 's'} open` : ''}.`
+          : 'No Kite session, so this is measured on this desk\'s own book only.'}
+        {risk.unbounded_legs > 0 && ' A short option is open, whose loss has no bound the cap can size.'}
+      </p>
       <div className="cap-detail">
-        <span>BOOKED <b className={risk.realised >= 0 ? 'positive' : 'negative'}>{rupees(risk.realised)}</b></span>
+        <span>DAY P&L <b className={risk.realised >= 0 ? 'positive' : 'negative'}>{rupees(risk.realised)}</b></span>
+        <span>BOOKED <b className={risk.booked >= 0 ? 'positive' : 'negative'}>{rupees(risk.booked)}</b></span>
         <span>ON THE BOOK <b>{rupees(risk.committed)}</b></span>
         <span>WORST CASE <b className="negative">{rupees(risk.worst_case)}</b></span>
       </div>
@@ -373,6 +381,7 @@ export default function PositionMonitor({ refreshToken }) {
   const positions = data?.positions || [];
   const risk = data?.risk;
   const totals = data?.totals;
+  const account = data?.account;
   const needsAction = totals?.needs_action > 0;
   const liveLegs = positions.filter((position) => !position.stale && !position.error);
 
@@ -385,8 +394,18 @@ export default function PositionMonitor({ refreshToken }) {
           <div className="eyebrow">
             OPEN RISK {positions.length > 0 && <span className="live-dot" />}
           </div>
-          <h2>{positions.length ? 'In the trade' : 'Flat'}</h2>
+          <h2>
+            {positions.length ? 'In the trade'
+              : account?.untracked ? 'Open at the broker'
+              : 'Flat'}
+          </h2>
         </div>
+        {!totals && account?.untracked > 0 && (
+          <div className="monitor-totals">
+            <span>DAY P&L <b className={account.day >= 0 ? 'positive' : 'negative'}>{rupees(account.day)}</b></span>
+            <span className="monitor-flag">{account.untracked} NOT WATCHED HERE</span>
+          </div>
+        )}
         {totals && (
           <div className="monitor-totals">
             <span>P&L <b className={totals.pnl >= 0 ? 'positive' : 'negative'}>{rupees(totals.pnl)}</b></span>
@@ -396,6 +415,14 @@ export default function PositionMonitor({ refreshToken }) {
           </div>
         )}
       </div>
+
+      {account?.untracked > 0 && (
+        <p className="monitor-untracked">
+          Zerodha is carrying {account.untracked} position{account.untracked === 1 ? '' : 's'} this
+          desk did not open, marked at {rupees(account.open_pnl)}. Stops and targets here do not
+          apply to {account.untracked === 1 ? 'it' : 'them'} — exit {account.untracked === 1 ? 'it' : 'them'} from the Portfolio tab.
+        </p>
+      )}
 
       {risk && <RiskCap risk={risk} onChange={changeCap} saving={savingCap} />}
 

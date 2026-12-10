@@ -54,12 +54,21 @@ export default function OrderTicket({
   const marginTimer = useRef(null);
 
   const presetApplied = useRef(null);
+  const [risk, setRisk] = useState(null);
 
   const readFunds = () => axios.get(`${API}/portfolio`)
     .then((response) => setAvailable(Number(response.data.funds?.equity?.net ?? 0)))
     .catch(() => setAvailable(null));
 
   useEffect(() => { readFunds(); }, []);
+
+  useEffect(() => {
+    const read = () => axios.get(`${API}/risk/cap`)
+      .then((response) => setRisk(response.data)).catch(() => setRisk(null));
+    read();
+    const timer = window.setInterval(read, 10000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     setChain(null);
@@ -275,6 +284,13 @@ export default function OrderTicket({
         <p className="short-warning">
           This order needs {rupees(margin.total)} and the account has {rupees(available)} free.
           Zerodha will reject it for want of funds.
+        </p>
+      )}
+
+      {risk?.enabled && risk.blocked && (
+        <p className="short-warning">
+          {risk.reason} A new trade will be refused. An order that closes something you already
+          hold still goes through, because a cap must not trap you in a position.
         </p>
       )}
 
