@@ -378,6 +378,29 @@ button { color: inherit; }
   .stale-actions label { grid-column: 1 / -1; }
 }
 
+/* The day's loss cap, and how much of it is already spoken for. */
+.risk-cap { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); display: grid; gap: 9px; }
+.risk-cap.cap-tight { border-color: var(--sun); background: #fffbef; }
+.risk-cap.cap-blown { border-color: var(--tomato); background: #fff4f0; }
+.risk-cap.cap-off { opacity: .72; }
+.cap-line { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.cap-line b { font: 600 15px 'DM Mono', monospace; }
+.cap-link { border: 0; background: none; padding: 0; color: var(--muted); font: 11px 'DM Mono', monospace; letter-spacing: .08em; text-decoration: underline; cursor: pointer; }
+.cap-link:hover:enabled { color: var(--ink); }
+.cap-edit { display: flex; align-items: center; gap: 7px; }
+.cap-edit input { width: 110px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--ink); font: 12px 'DM Mono', monospace; }
+.cap-edit button { padding: 6px 11px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--ink); font: 11px 'DM Mono', monospace; letter-spacing: .08em; cursor: pointer; }
+.cap-edit button[type="submit"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.cap-track { height: 6px; border-radius: 3px; background: #e6ded0; overflow: hidden; }
+.cap-fill { height: 100%; background: var(--green); transition: width .25s ease; }
+.cap-tight .cap-fill { background: #c9961f; }
+.cap-blown .cap-fill { background: var(--tomato); }
+.cap-reason { margin: 0; font-size: 12px; line-height: 1.5; color: var(--muted); }
+.cap-blown .cap-reason { color: var(--tomato); }
+.cap-detail { display: flex; flex-wrap: wrap; gap: 16px; font-size: 11px; letter-spacing: .06em; color: var(--muted); }
+.cap-detail b { font-size: 12px; letter-spacing: 0; color: var(--ink); }
+.cap-blocked-note { margin: 10px 0 0; padding: 9px 11px; border-left: 3px solid var(--tomato); background: #fff4f0; color: var(--tomato); font-size: 12px; line-height: 1.5; }
+
 /* Flatten everything. Loud on purpose, and two clicks away from firing. */
 .kill-switch { width: 100%; margin-top: 12px; padding: 11px 16px; border: 1px solid var(--tomato); border-radius: 5px; background: var(--tomato); color: #fff7e9; font: 600 11px/1 'DM Mono', monospace; letter-spacing: .14em; text-transform: uppercase; cursor: pointer; transition: background .15s ease; }
 .kill-switch:hover:enabled { background: #b63a2c; }

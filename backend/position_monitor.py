@@ -23,18 +23,24 @@ DEAD_TRADE_MULTIPLE = 2.5      # Past this much of the expected hold with nothin
 TRAIL_FRACTION = 0.7           # Most of the move is banked; protect it.
 MIN_TRADING_MINUTES = 10       # Black-Scholes theta diverges as time to expiry hits zero.
 HISTORY_LIMIT = 500
+DEFAULT_LOSS_CAP = float(os.getenv('DAILY_LOSS_CAP') or 5000)
 
 STORE = Path(os.getenv('POSITIONS_FILE') or Path(__file__).with_name('positions.json'))
 
 _ids = itertools.count(1)
 _open = {}
 _closed = []
+_settings = {'loss_cap': DEFAULT_LOSS_CAP, 'cap_enabled': True}
 _lock = threading.Lock()
+
+
+class RiskCapBreached(Exception):
+    """Raised instead of opening a leg that would carry the day past its loss cap."""
 
 
 def _save():
     """Write through to disk atomically so a crash mid-write cannot truncate the book."""
-    payload = {'open': list(_open.values()), 'closed': _closed[-HISTORY_LIMIT:]}
+    payload = {'open': list(_open.values()), 'closed': _closed[-HISTORY_LIMIT:], 'settings': _settings}
     temporary = STORE.with_suffix('.tmp')
     try:
         temporary.write_text(json.dumps(payload, indent=2))
@@ -58,6 +64,10 @@ def _load():
     for position in payload.get('open', []):
         _open[position['id']] = position
     _closed = payload.get('closed', [])
+    stored = payload.get('settings') or {}
+    if isinstance(stored.get('loss_cap'), (int, float)):
+        _settings['loss_cap'] = float(stored['loss_cap'])
+    _settings['cap_enabled'] = bool(stored.get('cap_enabled', True))
 
     used = [int(key[3:]) for key in _open if key[3:].isdigit()]
     used += [int(row['id'][3:]) for row in _closed if row.get('id', '')[3:].isdigit()]
@@ -98,10 +108,92 @@ def _years_to_expiry(expiry):
     return max(days + remaining_today, MIN_TRADING_MINUTES / SESSION_MINUTES) / 365
 
 
+def _leg_risk(position):
+    """What this leg loses if it goes straight to its stop."""
+    return max(position["entry_premium"] - position["stop_premium"], 0) * position["quantity"]
+
+
+def todays_trades():
+    """Only today's closes count. The file keeps older ones for the record."""
+    today = date.today().isoformat()
+    return [row for row in _closed if str(row.get("closed_at", ""))[:10] == today]
+
+
+def risk_state(pending_risk=0):
+    """Where the day stands against its loss cap, and what is still allowed.
+
+    The cap is on the day's net result, not on losses alone: a morning's profit
+    genuinely does fund an afternoon's risk, which is how a daily stop is read on
+    a desk. Open legs are counted at their stop, because risk already on the book
+    is risk you have taken, and a cap that only notices it after the loss lands
+    is not a cap.
+    """
+    realised = round(sum(row["pnl"] for row in todays_trades()), 2)
+    committed = round(sum(_leg_risk(position) for position in _open.values()
+                          if not _stale_reason(position)), 2)
+    cap = _settings["loss_cap"]
+    enabled = _settings["cap_enabled"]
+
+    worst_case = round(realised - committed, 2)
+    headroom = round(cap + worst_case, 2)
+    blocked = enabled and headroom - pending_risk < 0
+
+    if not enabled:
+        reason = "The daily cap is off. Nothing is being stopped."
+    elif realised <= -cap:
+        reason = (f"Down {_money(-realised)} today against a {_money(cap)} cap. "
+                  f"The desk is shut until tomorrow.")
+    elif headroom <= 0:
+        reason = (f"The open legs already risk {_money(committed)}, which reaches the "
+                  f"{_money(cap)} cap. Close something before adding more.")
+    elif blocked:
+        reason = (f"That leg risks {_money(pending_risk)} and only {_money(headroom)} "
+                  f"is left under the {_money(cap)} cap.")
+    else:
+        reason = f"{_money(headroom)} of risk left under the {_money(cap)} cap."
+
+    return {
+        "cap": cap,
+        "enabled": enabled,
+        "realised": realised,
+        "committed": committed,
+        "worst_case": worst_case,
+        "headroom": max(headroom, 0),
+        "used_percent": round(min(max(-worst_case / cap * 100, 0), 100), 1) if cap else 0,
+        "blocked": blocked,
+        "trades_today": len(todays_trades()),
+        "reason": reason,
+    }
+
+
+def _money(value):
+    return f"₹{value:,.0f}"
+
+
+def set_loss_cap(amount=None, enabled=None):
+    """Change the daily cap. A cap below the risk already on the book is allowed:
+    it blocks new trades rather than rewriting what you are already in."""
+    with _lock:
+        if amount is not None:
+            amount = float(amount)
+            if amount <= 0:
+                raise ValueError("The daily cap has to be more than zero.")
+            _settings["loss_cap"] = round(amount, 2)
+        if enabled is not None:
+            _settings["cap_enabled"] = bool(enabled)
+        _save()
+    return risk_state()
+
+
 def open_position(underlying, strike, option_type, expiry, entry_premium,
                   stop_premium, target_premium, lot_size, lots=1,
                   tradingsymbol=None, expected_hold_minutes=None, entry_score=None):
     """Register a leg that has been entered, anchoring the model to the actual fill."""
+    pending = max(float(entry_premium) - float(stop_premium), 0) * int(lot_size) * int(lots)
+    state = risk_state(pending)
+    if state["blocked"]:
+        raise RiskCapBreached(state["reason"])
+
     spot = fetch_latest_quote(underlying)["price"]
     years = _years_to_expiry(expiry)
     iv = implied_vol(spot, float(strike), years, RATE, float(entry_premium), option_type)
@@ -198,7 +290,7 @@ def snapshot():
     """Current state and an exit verdict for every open leg."""
     if not _open:
         return {"positions": [], "totals": None, "broker": broker_live(),
-                "as_of": datetime.now().isoformat(timespec="seconds")}
+                "risk": risk_state(), "as_of": datetime.now().isoformat(timespec="seconds")}
 
     left = minutes_to_close()
     spots, momenta = {}, {}
@@ -277,7 +369,7 @@ def snapshot():
     } if rows else None
 
     return {"positions": rows, "totals": totals, "broker": broker_live(),
-            "as_of": datetime.now().isoformat(timespec="seconds")}
+            "risk": risk_state(), "as_of": datetime.now().isoformat(timespec="seconds")}
 
 
 def close_position(position_id, exit_premium=None):
@@ -394,11 +486,13 @@ def flatten_all(send_orders=False, product="MIS"):
 
 
 def history():
-    realised = sum(row["pnl"] for row in _closed)
-    wins = [row for row in _closed if row["pnl"] > 0]
+    """Today's book. The file holds older sessions too, but a day is judged on itself."""
+    today = todays_trades()
+    wins = [row for row in today if row["pnl"] > 0]
     return {
-        "trades": list(reversed(_closed)),
-        "realised_pnl": round(realised, 2),
-        "count": len(_closed),
-        "win_rate": round(len(wins) / len(_closed) * 100, 1) if _closed else 0,
+        "trades": list(reversed(today)),
+        "realised_pnl": round(sum(row["pnl"] for row in today), 2),
+        "count": len(today),
+        "win_rate": round(len(wins) / len(today) * 100, 1) if today else 0,
+        "all_time_count": len(_closed),
     }

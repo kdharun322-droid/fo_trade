@@ -13,8 +13,9 @@ from data_fetcher import fetch_history, fetch_latest_quote
 from options_chain import build_chain, contract_spec, fno_universe
 from options_scalper import TIMEFRAMES, minutes_to_close, scalp_signal, scan
 from options_strategy import get_option_suggestions
-from position_monitor import (broker_live, close_position, drop_position, flatten_all,
-                              history, open_position, snapshot)
+from position_monitor import (RiskCapBreached, broker_live, close_position, drop_position,
+                              flatten_all, history, open_position, risk_state, set_loss_cap,
+                              snapshot)
 from paper_trading import PaperTradingEngine
 from risk_manager import RiskManager
 from strategy import generate_signal
@@ -142,8 +143,24 @@ def positions_open():
             expected_hold_minutes=body.get('expected_hold_minutes'),
             entry_score=body.get('entry_score'),
         ))
+    except RiskCapBreached as error:
+        return jsonify({'error': str(error), 'risk': risk_state()}), 409
     except KeyError as error:
         return jsonify({'error': f'Missing field: {error.args[0]}'}), 400
+    except Exception as error:
+        return _fail(str(error), 400)
+
+
+@app.route('/api/risk/cap', methods=['GET', 'POST'])
+def risk_cap():
+    """Read or change the daily loss cap that gates new legs."""
+    try:
+        if request.method == 'GET':
+            return jsonify(risk_state())
+        body = request.get_json(silent=True) or {}
+        return jsonify(set_loss_cap(amount=body.get('cap'), enabled=body.get('enabled')))
+    except ValueError as error:
+        return jsonify({'error': str(error)}), 400
     except Exception as error:
         return _fail(str(error), 400)
 

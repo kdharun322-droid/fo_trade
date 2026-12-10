@@ -56,7 +56,7 @@ function StaleRow({ position, onClose, onDiscard, busy }) {
           <span className="small-label">EXIT PREMIUM</span>
           <input
             type="number"
-            step="0.05"
+            step="any"
             placeholder="what you got"
             value={exitPremium}
             onChange={(event) => setExitPremium(event.target.value)}
@@ -74,6 +74,75 @@ function StaleRow({ position, onClose, onDiscard, busy }) {
         </button>
       </div>
     </article>
+  );
+}
+
+/**
+ * The day's loss cap and what is left under it.
+ *
+ * Open legs are counted at their stop, so the bar shows the worst the day can
+ * still turn out — not just what has already gone wrong.
+ */
+function RiskCap({ risk, onChange, saving }) {
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+
+  const spent = risk.used_percent;
+  const tone = !risk.enabled ? 'cap-off' : risk.blocked ? 'cap-blown' : spent > 60 ? 'cap-tight' : 'cap-easy';
+
+  return (
+    <div className={`risk-cap ${tone}`}>
+      <div className="cap-line">
+        <span className="small-label">DAY CAP</span>
+        {editing ? (
+          <form
+            className="cap-edit"
+            onSubmit={(event) => {
+              event.preventDefault();
+              onChange({ cap: Number(draft) });
+              setEditing(false);
+            }}
+          >
+            <input
+              type="number"
+              min="1"
+              step="any"
+              autoFocus
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+            />
+            <button type="submit" disabled={saving || !Number(draft)}>Set</button>
+            <button type="button" onClick={() => setEditing(false)}>Cancel</button>
+          </form>
+        ) : (
+          <>
+            <b>{rupees(risk.cap)}</b>
+            <button
+              className="cap-link"
+              onClick={() => { setDraft(String(risk.cap)); setEditing(true); }}
+            >
+              change
+            </button>
+            <button className="cap-link" disabled={saving} onClick={() => onChange({ enabled: !risk.enabled })}>
+              {risk.enabled ? 'turn off' : 'turn on'}
+            </button>
+          </>
+        )}
+      </div>
+
+      {risk.enabled && (
+        <div className="cap-track" title={`${spent}% of the cap used`}>
+          <div className="cap-fill" style={{ width: `${spent}%` }} />
+        </div>
+      )}
+
+      <p className="cap-reason">{risk.reason}</p>
+      <div className="cap-detail">
+        <span>BOOKED <b className={risk.realised >= 0 ? 'positive' : 'negative'}>{rupees(risk.realised)}</b></span>
+        <span>ON THE BOOK <b>{rupees(risk.committed)}</b></span>
+        <span>WORST CASE <b className="negative">{rupees(risk.worst_case)}</b></span>
+      </div>
+    </div>
   );
 }
 
@@ -224,6 +293,7 @@ export default function PositionMonitor({ refreshToken }) {
   const [error, setError] = useState('');
   const [flattening, setFlattening] = useState(false);
   const [report, setReport] = useState(null);
+  const [savingCap, setSavingCap] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -287,12 +357,26 @@ export default function PositionMonitor({ refreshToken }) {
     }
   };
 
+  const changeCap = async (change) => {
+    setSavingCap(true);
+    try {
+      await axios.post(`${API}/risk/cap`, change);
+      setError('');
+      await load();
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Could not change the daily cap.');
+    } finally {
+      setSavingCap(false);
+    }
+  };
+
   const positions = data?.positions || [];
+  const risk = data?.risk;
   const totals = data?.totals;
   const needsAction = totals?.needs_action > 0;
   const liveLegs = positions.filter((position) => !position.stale && !position.error);
 
-  if (!positions.length && !past?.count && !report) return null;
+  if (!positions.length && !past?.count && !report && !risk?.blocked) return null;
 
   return (
     <section className={`market-card monitor-card ${needsAction ? 'monitor-alert' : ''}`} id="open-positions">
@@ -312,6 +396,8 @@ export default function PositionMonitor({ refreshToken }) {
           </div>
         )}
       </div>
+
+      {risk && <RiskCap risk={risk} onChange={changeCap} saving={savingCap} />}
 
       <KillSwitch
         count={liveLegs.length}

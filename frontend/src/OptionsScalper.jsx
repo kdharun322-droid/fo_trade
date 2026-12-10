@@ -14,7 +14,7 @@ function Countdown({ seconds }) {
   return <span className="scalp-countdown" title="Seconds until the next automatic refresh">{seconds}s</span>;
 }
 
-function SignalCard({ signal, lots, onLotsChange, onTake, taking }) {
+function SignalCard({ signal, lots, onLotsChange, onTake, taking, risk }) {
   if (signal.action === 'WAIT') {
     return (
       <section className="market-card scalp-wait">
@@ -36,6 +36,10 @@ function SignalCard({ signal, lots, onLotsChange, onTake, taking }) {
   }
 
   const isCall = signal.option_type === 'CE';
+  const atRisk = signal.max_loss * Number(lots || 0);
+  // Refuse the trade before it is taken, not after the API rejects it.
+  const capped = Boolean(risk?.enabled && (risk.blocked || atRisk > risk.headroom));
+
   return (
     <section className={`market-card scalp-signal ${isCall ? 'scalp-call' : 'scalp-put'}`}>
       <div className="scalp-headline">
@@ -133,13 +137,22 @@ function SignalCard({ signal, lots, onLotsChange, onTake, taking }) {
           <span className="small-label">AT RISK</span>
           <strong className="negative">{`₹${(signal.max_loss * Number(lots || 0)).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}</strong>
         </div>
-        <button className="ticket-button take-button" onClick={onTake} disabled={taking}>
-          {taking ? 'Tracking…' : 'Track this leg'}
+        <button className="ticket-button take-button" onClick={onTake} disabled={taking || capped}>
+          {taking ? 'Tracking…' : capped ? 'Cap reached' : 'Track this leg'}
         </button>
       </div>
-      <p className="chain-footnote">
-        Tracking only watches the leg against its stop and target. It does not send an order.
-      </p>
+      {capped ? (
+        <p className="cap-blocked-note">
+          {risk.blocked
+            ? risk.reason
+            : `This leg risks ${rupees(atRisk)} and only ${rupees(risk.headroom)} is left under your ` +
+              `${rupees(risk.cap)} day cap. Take fewer lots, or close something first.`}
+        </p>
+      ) : (
+        <p className="chain-footnote">
+          Tracking only watches the leg against its stop and target. It does not send an order.
+        </p>
+      )}
     </section>
   );
 }
@@ -157,7 +170,19 @@ export default function OptionsScalper() {
   const [lots, setLots] = useState(1);
   const [taking, setTaking] = useState(false);
   const [positionsToken, setPositionsToken] = useState(0);
+  const [risk, setRisk] = useState(null);
   const latest = useRef(0);
+
+  // The cap gates the Track button, so it has to be current before a trade, not after.
+  useEffect(() => {
+    let alive = true;
+    const read = () => axios.get(`${API}/risk/cap`)
+      .then((response) => { if (alive) setRisk(response.data); })
+      .catch(() => {});
+    read();
+    const timer = window.setInterval(read, 5000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [positionsToken]);
 
   const refreshSeconds = timeframe === '1m' ? 10 : timeframe === '3m' ? 20 : 30;
   const watchlist = useMemo(
@@ -297,6 +322,7 @@ export default function OptionsScalper() {
               onLotsChange={setLots}
               onTake={takeTrade}
               taking={taking}
+              risk={risk}
             />
           ) : null}
         </div>
