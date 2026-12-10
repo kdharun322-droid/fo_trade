@@ -4,6 +4,7 @@
     python -m agent.collect once        # a single pass, for cron or a test
     python -m agent.collect status      # what is on disk
     python -m agent.collect check       # are the broker credentials working
+    python -m agent.collect spreads     # what the book actually cost
 
 Left running, it polls through market hours and sleeps outside them. Nothing is
 kept in memory between passes, so stopping it costs at most the current minute
@@ -144,6 +145,9 @@ if __name__ == "__main__":
         status()
     elif command == "check":
         sys.exit(0 if check() else 1)
+    elif command == "spreads":
+        from .spreads import report
+        report()
     elif command == "once":
         once()
     elif command == "run":

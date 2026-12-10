@@ -17,6 +17,7 @@ if [ -z "$1" ]; then
   echo "  ./fo auth check        is the stored token still good"
   echo "  ./fo collect check     are the credentials working, and what is the real spread"
   echo "  ./fo collect status    what has been recorded so far"
+  echo "  ./fo collect spreads   what the recorded book actually cost"
   echo "  ./fo collect once      record one pass now"
   echo "  ./fo schedule status   are the background jobs running"
   echo "  ./fo report            run the backtest harness"
