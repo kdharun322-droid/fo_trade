@@ -1,87 +1,112 @@
-# 📈 F&O Trading Bot
+# Daybook · Indian options desk
 
-A complete Indian Futures & Options (F&O) trading system with MACD+RSI strategy, intraday scalping, and 3 flexible operating modes.
+An options scalping platform for NSE and BSE derivatives. It reads the minute
+tape on an underlying, picks one call or put leg, and shows the premium entry,
+the stop, the target and the capital at risk before anything is sent.
 
-## ✨ Features
+Options are the instrument here, not an afterthought. Every screen talks in
+strikes, premiums, lots and expiries.
 
-- **MACD + RSI Strategy**: Technical analysis for buy/sell signals
-- **Options Trading**: Call/Put signals with Greeks calculation
-- **Intraday Scalping**: 5-min and 15-min trading signals
-- **3 Operating Modes**:
-  - 🟢 LOCAL (₹0/day) - Backtesting & Paper Trading
-  - 🟡 HYBRID (₹10/day) - Limited Live Trading
-  - 🔴 CLOUD (₹25/day) - Full Live Trading
+## What it does
 
-## 🚀 Quick Start
+**Minute desk** — the main screen. Pick an underlying and a timeframe (1m, 3m,
+5m, 15m) and it returns a single leg to trade:
+
+```
+BUY NIFTY 25700 PE          (ATM, expiry 2026-12-10, lot 75)
+entry ₹37.44   stop ₹28.08   target ₹56.16   R:R 1:2
+₹2,808 capital   ₹702 max loss   ₹1,404 max gain
+spot 25,722 → target 25,678 / stop 25,745
+hold ~3 min   theta ₹-0.25/min   closes in 0 min
+```
+
+It also says *why*: EMA 9/21 position, RSI, VWAP, rate of change and volume.
+When the EMAs keep crossing it refuses to trade and says the tape is chopping,
+because buying premium into a flat market is how a scalping account bleeds out.
+
+A conviction-ranked scan runs beside it so you can see which underlying is
+actually moving, and the whole screen refreshes every 10 seconds on 1-minute.
+
+**Option chain** — the CE | strike | PE ladder with delta, gamma, theta and
+vega on every leg, ATM marked.
+
+**Market room** — candlestick charts from 1-minute to daily, with SMA 20 and
+volume, across the full F&O universe.
+
+**Paper book** — the same contracts and lot sizes with imaginary money.
+
+**Backtest** — premium in, premium out, with win rate, profit factor and
+drawdown.
+
+**Live orders** — NFO/BFO option orders through Zerodha. Disabled until a
+broker token exists, and it confirms the exact contract before sending.
+
+## Running it
 
 ```bash
-# 1. Clone repository
 git clone https://github.com/kdharun322-droid/fo_trade.git
 cd fo_trade
 
-# 2. Setup backend
+# Backend (needs Python 3.10+)
 cd backend
+python3 -m venv venv && source venv/bin/activate
 pip install -r requirements.txt
-cp .env.example .env
-# Add your Zerodha API credentials to .env
+cp .env.example .env     # add your Zerodha keys
+python app.py            # http://localhost:5001
 
-# 3. Setup frontend
-cd ../frontend
+# Frontend, in a second terminal
+cd frontend
 npm install
-
-# 4. Run both (in separate terminals)
-# Terminal 1 - Backend
-cd backend && python app.py
-
-# Terminal 2 - Frontend
-cd frontend && npm start
+npm start                # http://localhost:3000
 ```
 
-## 📊 API Endpoints
+Or with Docker:
 
-| Endpoint | Method | Description |
-|----------|--------|-------------|
-| `/api/health` | GET | Health check |
-| `/api/symbols` | GET | Available stocks |
-| `/api/signals` | POST | MACD+RSI signals |
-| `/api/options-signals` | POST | Options signals |
-| `/api/intraday-signals` | POST | Intraday signals |
-| `/api/modes` | GET | Operating modes |
-| `/api/config/mode` | POST/GET | Switch mode |
-
-## 🔑 Configuration
-
-Create `.env` file with:
+```bash
+cp backend/.env.example .env
+docker-compose up
 ```
-ZERODHA_API_KEY=your_key
-ZERODHA_API_SECRET=your_secret
+
+## Broker credentials
+
+Create a **Kite Connect** app at [console.zerodha.com](https://console.zerodha.com)
+with redirect URL `http://localhost:3000`, then put the keys in `backend/.env`:
+
+```
+ZERODHA_API_KEY=...
+ZERODHA_API_SECRET=...
+ZERODHA_ACCESS_TOKEN=...
 CAPITAL=100000
 RISK_PERCENTAGE=2
 ```
 
-## 📈 Trading Stocks
+Without a token the platform still runs: it reads delayed public data and
+prices options from Black-Scholes instead of the live chain. It labels which
+source it used, so you always know whether a premium is traded or modelled.
+Access tokens expire daily and have to be regenerated.
 
-SBIN, INFY, TCS, RELIANCE, HDFC, LT, MARUTI, SUNPHARMA, WIPRO, BAJAJ-AUTO
+## API
 
-## 💡 Usage
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/options/universe` | Tradable F&O underlyings |
+| `GET /api/options/contract` | Lot size, strike step, expiries |
+| `GET /api/options/chain` | CE/PE ladder with greeks |
+| `POST /api/options/scalp` | One leg to trade, with levels |
+| `POST /api/options/scan` | Several underlyings, ranked |
+| `GET /api/chart` | OHLCV candles, 1m to 1d |
+| `GET /api/quote` `GET /api/indices` | Live prices |
+| `POST /api/backtest` | Run closed legs through the engine |
+| `POST /api/paper-trading/*` | Practice orders and book |
+| `POST /api/place-order` | Live NFO/BFO order |
 
-1. Login with Zerodha credentials
-2. Select symbol and operating mode
-3. View MACD/RSI signals
-4. Place trades with risk management
-5. Monitor portfolio
+## A caution
 
-## 🛠️ Docker
+Backtests here do not deduct brokerage, STT or slippage. On a scalping book
+those costs are the difference between an edge and an expensive hobby. Nothing
+in this repository is financial advice, and every signal is a starting point
+for your own judgement rather than a reason to click buy.
 
-```bash
-docker-compose up
-# Access: http://localhost:3000
-```
+## License
 
-## 📝 License
-
-MIT License
-
-## 🤝 Support
-
-For issues: https://github.com/kdharun322-droid/fo_trade/issues
+MIT
