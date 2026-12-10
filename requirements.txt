@@ -1,0 +1,7 @@
+pandas
+numpy
+yfinance
+flask
+flask-cors
+kiteconnect
+scipy
