@@ -1,149 +1,240 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 
+const API = 'http://localhost:5001/api';
+
+const rupees = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const whole = (value) => Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+
 export default function LiveTradingDashboard() {
-  const [symbol, setSymbol] = useState('SBIN');
-  const [quantity, setQuantity] = useState(1);
-  const [price, setPrice] = useState(500);
-  const [orderType, setOrderType] = useState('BUY');
-  const [loading, setLoading] = useState(false);
-  const [liveOrders, setLiveOrders] = useState([]);
-  const [authenticated, setAuthenticated] = useState(false);
+  const [universe, setUniverse] = useState({ indices: ['NIFTY'], stocks: [] });
+  const [underlying, setUnderlying] = useState('NIFTY');
+  const [chain, setChain] = useState(null);
+  const [strike, setStrike] = useState('');
+  const [optionType, setOptionType] = useState('CE');
+  const [lots, setLots] = useState(1);
+  const [side, setSide] = useState('BUY');
+  const [orderType, setOrderType] = useState('MARKET');
+  const [limitPrice, setLimitPrice] = useState('');
+  const [product, setProduct] = useState('MIS');
+  const [confirming, setConfirming] = useState(false);
 
-  const API = 'http://localhost:5001/api';
-  const STOCKS = ['SBIN', 'INFY', 'TCS', 'RELIANCE', 'HDFCBANK', 'LT', 'MARUTI', 'SUNPHARMA', 'WIPRO', 'BAJAJ-AUTO'];
+  const [connected, setConnected] = useState(false);
+  const [orders, setOrders] = useState([]);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const loginWithZerodha = async () => {
-    setLoading(true);
+  useEffect(() => {
+    axios.get(`${API}/health`).then((r) => setConnected(Boolean(r.data.broker_connected))).catch(() => setConnected(false));
+    axios.get(`${API}/options/universe`).then((r) => setUniverse(r.data)).catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    setChain(null);
+    axios.get(`${API}/options/chain`, { params: { underlying, depth: 7 } })
+      .then((response) => {
+        setChain(response.data);
+        setStrike(String(response.data.atm_strike));
+      })
+      .catch((requestError) => setError(requestError.response?.data?.error || 'Could not load the chain.'));
+  }, [underlying]);
+
+  const row = chain?.rows?.find((item) => String(item.strike) === String(strike));
+  const leg = row ? (optionType === 'CE' ? row.call : row.put) : null;
+  const lotSize = chain?.lot_size || 1;
+  const quantity = lotSize * Number(lots || 0);
+  const tradingsymbol = leg?.tradingsymbol;
+  const estimated = Number(orderType === 'LIMIT' ? limitPrice : leg?.premium || 0) * quantity;
+
+  const connect = async () => {
+    setError('');
     try {
       const response = await axios.get(`${API}/kite-login`);
-      window.open(response.data.login_url, '_blank', 'width=600,height=600');
-      setAuthenticated(true);
-      alert('✅ Please complete login in the new window, then return here');
-    } catch (error) {
-      alert('❌ Error: ' + error.message);
+      window.open(response.data.login_url, '_blank', 'noopener,width=620,height=680');
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Could not start the Zerodha login.');
     }
-    setLoading(false);
   };
 
-  const placeLiveOrder = async () => {
-    if (!authenticated) {
-      alert('❌ Please login with Zerodha first');
-      return;
-    }
-
-    setLoading(true);
+  const submit = async () => {
+    setBusy(true);
+    setError('');
     try {
       const response = await axios.post(`${API}/place-order`, {
-        symbol,
-        quantity: parseInt(quantity),
-        price: parseFloat(price),
-        order_type: orderType
+        tradingsymbol,
+        exchange: chain?.underlying === 'SENSEX' ? 'BFO' : 'NFO',
+        transaction_type: side,
+        quantity,
+        order_type: orderType,
+        product,
+        ...(orderType === 'LIMIT' ? { price: Number(limitPrice) } : {}),
       });
-      setLiveOrders([...liveOrders, response.data]);
-      alert(`✅ LIVE Order placed! Order ID: ${response.data.order_id}`);
-    } catch (error) {
-      alert('❌ Error placing live order: ' + error.message);
+      setOrders((current) => [{ ...response.data, side, quantity, at: new Date().toLocaleTimeString('en-IN') }, ...current]);
+      setConfirming(false);
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'The broker rejected this order.');
+    } finally {
+      setBusy(false);
     }
-    setLoading(false);
   };
 
   return (
-    <div className="space-y-6">
-      {/* Authentication Card */}
-      <div className="bg-gradient-to-br from-red-900 to-red-800 rounded-lg p-8 border border-red-700">
-        <h2 className="text-2xl font-bold text-white mb-4">🔐 Live Trading with Zerodha</h2>
-        <p className="text-red-200 mb-6">⚠️ WARNING: Live trading uses real money. Use paper trading first!</p>
-        
-        {!authenticated ? (
-          <button onClick={loginWithZerodha} disabled={loading} className="bg-blue-600 hover:bg-blue-700 text-white font-bold py-3 px-8 rounded text-lg transition">
-            {loading ? '⏳ Opening Zerodha...' : '🔑 Login with Zerodha'}
-          </button>
-        ) : (
-          <div className="bg-green-900 bg-opacity-50 p-4 rounded border border-green-600 text-green-300">
-            ✅ Connected with Zerodha Kite API
-          </div>
-        )}
+    <main className="market-dashboard">
+      <div className="market-intro">
+        <div>
+          <div className="eyebrow">LIVE ORDERS <span className="session-tag live-tag">REAL MONEY</span></div>
+          <h1>Send it to the exchange<span className="period-mark">.</span></h1>
+          <p>Orders here reach Zerodha and fill against the live book. Nothing is reversible once sent.</p>
+        </div>
+        {!connected && <button className="refresh-button" onClick={connect}><span>⚿</span> Connect Zerodha</button>}
       </div>
 
-      {authenticated && (
-        <>
-          {/* Order Placement Card */}
-          <div className="bg-gradient-to-br from-red-900 to-orange-800 rounded-lg p-8 border border-red-700">
-            <h3 className="text-xl font-bold text-white mb-6">📊 Place Live Order</h3>
-            
-            <div className="grid grid-cols-5 gap-4 mb-6">
-              <div>
-                <label className="text-red-200 text-sm mb-2 block">Symbol</label>
-                <select value={symbol} onChange={(e) => setSymbol(e.target.value)} className="w-full bg-red-700 text-white px-4 py-2 rounded border border-red-600">
-                  {STOCKS.map(s => <option key={s}>{s}</option>)}
-                </select>
-              </div>
-              
-              <div>
-                <label className="text-red-200 text-sm mb-2 block">Quantity</label>
-                <input type="number" value={quantity} onChange={(e) => setQuantity(e.target.value)} className="w-full bg-red-700 text-white px-4 py-2 rounded border border-red-600" />
-              </div>
-              
-              <div>
-                <label className="text-red-200 text-sm mb-2 block">Price</label>
-                <input type="number" value={price} onChange={(e) => setPrice(e.target.value)} className="w-full bg-red-700 text-white px-4 py-2 rounded border border-red-600" />
-              </div>
-              
-              <div>
-                <label className="text-red-200 text-sm mb-2 block">Type</label>
-                <select value={orderType} onChange={(e) => setOrderType(e.target.value)} className="w-full bg-red-700 text-white px-4 py-2 rounded border border-red-600">
-                  <option>BUY</option>
-                  <option>SELL</option>
-                </select>
-              </div>
-              
-              <div className="flex items-end">
-                <button onClick={placeLiveOrder} disabled={loading} className="w-full bg-orange-600 hover:bg-orange-700 text-white font-bold py-2 rounded transition">
-                  {loading ? 'Processing...' : '🚀 Place LIVE Order'}
-                </button>
-              </div>
-            </div>
-          </div>
+      {error && <div role="alert" className="error-note">{error}</div>}
 
-          {/* Live Orders Table */}
-          {liveOrders.length > 0 && (
-            <div className="bg-slate-800 rounded-lg p-6 border border-slate-700">
-              <h3 className="text-xl font-bold text-white mb-4">📈 Live Orders</h3>
-              <div className="overflow-x-auto">
-                <table className="w-full text-sm">
-                  <thead className="bg-slate-700">
-                    <tr>
-                      <th className="px-4 py-2 text-left">Order ID</th>
-                      <th className="px-4 py-2 text-left">Symbol</th>
-                      <th className="px-4 py-2 text-left">Type</th>
-                      <th className="px-4 py-2 text-left">Qty</th>
-                      <th className="px-4 py-2 text-left">Price</th>
-                      <th className="px-4 py-2 text-left">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {liveOrders.map((order, idx) => (
-                      <tr key={idx} className="border-t border-slate-700 hover:bg-slate-700">
-                        <td className="px-4 py-3 text-blue-400 font-bold">{order.order_id}</td>
-                        <td className="px-4 py-3 font-bold">{order.symbol}</td>
-                        <td className="px-4 py-3"><span className={order.type === 'BUY' ? 'text-green-400 font-bold' : 'text-red-400 font-bold'}>{order.type}</span></td>
-                        <td className="px-4 py-3">{order.quantity}</td>
-                        <td className="px-4 py-3">₹{order.price}</td>
-                        <td className="px-4 py-3"><span className="bg-green-900 text-green-300 px-2 py-1 rounded text-xs font-bold">{order.status}</span></td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+      {!connected && (
+        <div className="live-gate">
+          No Kite access token is configured, so this desk is read-only. Connect Zerodha and put the
+          access token in the backend <code>.env</code> before placing an order.
+        </div>
+      )}
+
+      <section className="market-card ticket-card live-ticket">
+        <div className="section-heading">
+          <div><div className="eyebrow">ORDER TICKET</div><h2>Live option order</h2></div>
+          <span className="chain-meta">{chain ? `spot ${whole(chain.spot)} · lot ${lotSize} · ${chain.expiry}` : 'loading chain…'}</span>
+        </div>
+
+        <div className="ticket-grid">
+          <label>
+            <span className="small-label">UNDERLYING</span>
+            <select value={underlying} onChange={(event) => setUnderlying(event.target.value)}>
+              <optgroup label="Indices">{(universe.indices || []).map((i) => <option key={i}>{i}</option>)}</optgroup>
+              <optgroup label="F&O stocks">{(universe.stocks || []).map((i) => <option key={i}>{i}</option>)}</optgroup>
+            </select>
+          </label>
+
+          <label>
+            <span className="small-label">STRIKE</span>
+            <select value={strike} onChange={(event) => setStrike(event.target.value)}>
+              {(chain?.rows || []).map((item) => (
+                <option key={item.strike} value={item.strike}>
+                  {whole(item.strike)}{item.strike === chain?.atm_strike ? ' (ATM)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            <span className="small-label">LEG</span>
+            <div className="range-switch leg-switch">
+              <button className={optionType === 'CE' ? 'range-active' : ''} onClick={() => setOptionType('CE')}>CALL</button>
+              <button className={optionType === 'PE' ? 'range-active' : ''} onClick={() => setOptionType('PE')}>PUT</button>
             </div>
+          </label>
+
+          <label>
+            <span className="small-label">SIDE</span>
+            <div className="range-switch leg-switch">
+              <button className={side === 'BUY' ? 'range-active' : ''} onClick={() => setSide('BUY')}>BUY</button>
+              <button className={side === 'SELL' ? 'range-active' : ''} onClick={() => setSide('SELL')}>SELL</button>
+            </div>
+          </label>
+
+          <label>
+            <span className="small-label">LOTS</span>
+            <input type="number" min="1" value={lots} onChange={(event) => setLots(event.target.value)} />
+          </label>
+
+          <label>
+            <span className="small-label">ORDER TYPE</span>
+            <div className="range-switch leg-switch">
+              <button className={orderType === 'MARKET' ? 'range-active' : ''} onClick={() => setOrderType('MARKET')}>MKT</button>
+              <button className={orderType === 'LIMIT' ? 'range-active' : ''} onClick={() => setOrderType('LIMIT')}>LMT</button>
+            </div>
+          </label>
+
+          {orderType === 'LIMIT' && (
+            <label>
+              <span className="small-label">LIMIT PRICE</span>
+              <input type="number" step="0.05" value={limitPrice} onChange={(event) => setLimitPrice(event.target.value)} />
+            </label>
           )}
 
-          <div className="bg-yellow-900 bg-opacity-30 p-4 rounded border border-yellow-700 text-yellow-300 text-sm">
-            💡 Tip: Always start with paper trading to practice before going live!
+          <label>
+            <span className="small-label">PRODUCT</span>
+            <div className="range-switch leg-switch">
+              <button className={product === 'MIS' ? 'range-active' : ''} onClick={() => setProduct('MIS')}>MIS</button>
+              <button className={product === 'NRML' ? 'range-active' : ''} onClick={() => setProduct('NRML')}>NRML</button>
+            </div>
+          </label>
+        </div>
+
+        <div className="ticket-summary">
+          <span>CONTRACT <b>{tradingsymbol || `${underlying} ${whole(strike)} ${optionType}`}</b></span>
+          <span>QTY <b>{quantity}</b> ({lots} × {lotSize})</span>
+          <span>LAST <b>{leg ? rupees(leg.premium) : '—'}</b></span>
+          <span>EST. VALUE <b>{rupees(estimated)}</b></span>
+        </div>
+
+        {!tradingsymbol && connected && (
+          <p className="chain-footnote">
+            The exact exchange tradingsymbol for this strike is not in the chain yet. It appears once the
+            live instrument master loads.
+          </p>
+        )}
+
+        {!confirming ? (
+          <button
+            className="live-button"
+            disabled={!connected || !tradingsymbol}
+            onClick={() => setConfirming(true)}
+          >
+            Review {side} order
+          </button>
+        ) : (
+          <div className="live-confirm">
+            <p>
+              Send <b>{side} {quantity}</b> of <b>{tradingsymbol}</b> as a <b>{orderType}</b> {product} order
+              {orderType === 'LIMIT' ? <> at <b>{rupees(limitPrice)}</b></> : null}? This goes to the exchange immediately.
+            </p>
+            <div className="live-confirm-actions">
+              <button className="live-button" onClick={submit} disabled={busy}>{busy ? 'Sending…' : 'Confirm and send'}</button>
+              <button className="refresh-button" onClick={() => setConfirming(false)}>Cancel</button>
+            </div>
           </div>
-        </>
+        )}
+      </section>
+
+      {orders.length > 0 && (
+        <section className="market-card chain-card">
+          <div className="section-heading">
+            <div><div className="eyebrow">SENT TODAY</div><h2>Live orders</h2></div>
+            <span className="watch-count">{orders.length}</span>
+          </div>
+          <div className="chain-scroll">
+            <table className="chain-table book-table">
+              <thead>
+                <tr className="chain-subhead">
+                  <th>Time</th><th>Order ID</th><th>Contract</th><th>Side</th><th>Qty</th><th>Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {orders.map((order) => (
+                  <tr key={order.order_id}>
+                    <td className="chain-dim">{order.at}</td>
+                    <td className="chain-dim">{order.order_id}</td>
+                    <td className="book-contract">{order.tradingsymbol}</td>
+                    <td className={order.side === 'BUY' ? 'positive' : 'negative'}>{order.side}</td>
+                    <td>{order.quantity}</td>
+                    <td><span className="signal-pill buy">{order.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="chain-footnote">Track fills and exits in Kite. This view lists only what was sent from here.</p>
+        </section>
       )}
-    </div>
+    </main>
   );
 }

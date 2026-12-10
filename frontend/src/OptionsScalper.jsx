@@ -1,0 +1,288 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import axios from 'axios';
+import OptionChain from './OptionChain';
+
+const API = 'http://localhost:5001/api';
+const TIMEFRAMES = [['1m', '1 MIN'], ['3m', '3 MIN'], ['5m', '5 MIN'], ['15m', '15 MIN']];
+const DEFAULT_WATCH = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX'];
+
+const rupees = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const whole = (value) => Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+
+function Countdown({ seconds }) {
+  return <span className="scalp-countdown" title="Seconds until the next automatic refresh">{seconds}s</span>;
+}
+
+function SignalCard({ signal }) {
+  if (signal.action === 'WAIT') {
+    return (
+      <section className="market-card scalp-wait">
+        <div className="eyebrow">NO TRADE</div>
+        <h2>Stand aside<span className="period-mark">.</span></h2>
+        <p className="scalp-note">{signal.note}</p>
+        <ul className="scalp-reasons">
+          {signal.reasons?.map((reason, index) => <li key={index}>{reason}</li>)}
+        </ul>
+        <div className="scalp-wait-stats">
+          <span>SPOT <b>{whole(signal.spot)}</b></span>
+          <span>ATM <b>{whole(signal.atm_strike)}</b></span>
+          <span>RSI <b>{signal.indicators?.rsi}</b></span>
+          <span>SCORE <b>{signal.score}</b></span>
+          <span>CLOSES IN <b>{signal.minutes_to_close}m</b></span>
+        </div>
+      </section>
+    );
+  }
+
+  const isCall = signal.option_type === 'CE';
+  return (
+    <section className={`market-card scalp-signal ${isCall ? 'scalp-call' : 'scalp-put'}`}>
+      <div className="scalp-headline">
+        <div>
+          <div className="eyebrow">LIVE SETUP · {signal.timeframe.toUpperCase()} <span className="live-dot" /></div>
+          <h2>
+            BUY {signal.underlying} {whole(signal.strike)} <em>{signal.option_type}</em>
+          </h2>
+          <p className="scalp-note">
+            {signal.moneyness} · expiry {signal.expiry} ({signal.days_to_expiry}d) · lot {signal.lot_size}
+          </p>
+        </div>
+        <div className="scalp-conviction">
+          <span className="small-label">CONVICTION</span>
+          <strong>{Math.round(signal.confidence * 100)}%</strong>
+          <small>score {signal.score > 0 ? `+${signal.score}` : signal.score}</small>
+        </div>
+      </div>
+
+      <div className="scalp-levels">
+        <div className="scalp-level scalp-entry">
+          <span className="small-label">ENTRY PREMIUM</span>
+          <strong>{rupees(signal.entry_premium)}</strong>
+        </div>
+        <div className="scalp-level scalp-stop">
+          <span className="small-label">STOP LOSS</span>
+          <strong>{rupees(signal.stop_premium)}</strong>
+          <small>-{rupees(signal.entry_premium - signal.stop_premium)}</small>
+        </div>
+        <div className="scalp-level scalp-target">
+          <span className="small-label">TARGET</span>
+          <strong>{rupees(signal.target_premium)}</strong>
+          <small>+{rupees(signal.target_premium - signal.entry_premium)}</small>
+        </div>
+        <div className="scalp-level scalp-rr">
+          <span className="small-label">RISK : REWARD</span>
+          <strong>1 : {signal.risk_reward}</strong>
+        </div>
+      </div>
+
+      <div className="scalp-money">
+        <span>CAPITAL / LOT <b>{rupees(signal.capital_required)}</b></span>
+        <span>MAX LOSS <b className="negative">{rupees(signal.max_loss)}</b></span>
+        <span>MAX GAIN <b className="positive">{rupees(signal.max_gain)}</b></span>
+        <span>QTY <b>{signal.lot_size}</b></span>
+      </div>
+
+      <div className="scalp-spot-rail">
+        <div>
+          <span className="small-label">SPOT STOP</span>
+          <strong className="negative">{whole(signal.spot_stop_level)}</strong>
+          <small>{signal.spot_move_for_stop} pts away</small>
+        </div>
+        <div className="scalp-spot-now">
+          <span className="small-label">SPOT NOW</span>
+          <strong>{whole(signal.spot)}</strong>
+        </div>
+        <div>
+          <span className="small-label">SPOT TARGET</span>
+          <strong className="positive">{whole(signal.spot_target_level)}</strong>
+          <small>{signal.spot_move_for_target} pts away</small>
+        </div>
+      </div>
+
+      <div className="scalp-timing">
+        <span>HOLD <b>~{signal.expected_hold_minutes} min</b> at the current pace</span>
+        <span>THETA <b className="negative">{rupees(signal.theta_per_minute)}/min</b></span>
+        <span>DELTA <b>{signal.greeks?.delta}</b></span>
+        <span>CLOSES IN <b>{signal.minutes_to_close} min</b></span>
+      </div>
+
+      <div className="scalp-why">
+        <span className="small-label">WHY THIS LEG</span>
+        <ul className="scalp-reasons">
+          {signal.reasons?.map((reason, index) => <li key={index}>{reason}</li>)}
+        </ul>
+      </div>
+
+      {signal.warnings?.length > 0 && (
+        <ul className="scalp-warnings">
+          {signal.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+export default function OptionsScalper() {
+  const [universe, setUniverse] = useState({ indices: DEFAULT_WATCH, stocks: [] });
+  const [underlying, setUnderlying] = useState('NIFTY');
+  const [timeframe, setTimeframe] = useState('1m');
+  const [signal, setSignal] = useState(null);
+  const [scanRows, setScanRows] = useState([]);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
+  const [autoRefresh, setAutoRefresh] = useState(true);
+  const [tick, setTick] = useState(10);
+  const latest = useRef(0);
+
+  const refreshSeconds = timeframe === '1m' ? 10 : timeframe === '3m' ? 20 : 30;
+  const watchlist = useMemo(
+    () => Array.from(new Set([...(universe.indices || []), underlying])).slice(0, 8),
+    [universe.indices, underlying],
+  );
+
+  useEffect(() => {
+    axios.get(`${API}/options/universe`)
+      .then((response) => setUniverse(response.data))
+      .catch(() => setUniverse({ indices: DEFAULT_WATCH, stocks: [] }));
+  }, []);
+
+  const loadSignal = useCallback(async () => {
+    const request = ++latest.current;
+    setLoading(true);
+    setError('');
+    try {
+      const response = await axios.post(`${API}/options/scalp`, { underlying, timeframe });
+      if (request === latest.current) setSignal(response.data);
+    } catch (requestError) {
+      if (request === latest.current) {
+        setSignal(null);
+        setError(requestError.response?.data?.error || 'Could not reach the signal engine.');
+      }
+    } finally {
+      if (request === latest.current) setLoading(false);
+    }
+  }, [underlying, timeframe]);
+
+  const loadScan = useCallback(async () => {
+    try {
+      const response = await axios.post(`${API}/options/scan`, { underlyings: watchlist, timeframe });
+      setScanRows(response.data.signals || []);
+    } catch {
+      setScanRows([]);
+    }
+  }, [watchlist, timeframe]);
+
+  useEffect(() => { loadSignal(); }, [loadSignal]);
+  useEffect(() => { loadScan(); }, [loadScan]);
+
+  useEffect(() => {
+    if (!autoRefresh) return undefined;
+    setTick(refreshSeconds);
+    const countdown = window.setInterval(() => setTick((value) => (value <= 1 ? refreshSeconds : value - 1)), 1000);
+    const poll = window.setInterval(() => { loadSignal(); loadScan(); }, refreshSeconds * 1000);
+    return () => { window.clearInterval(countdown); window.clearInterval(poll); };
+  }, [autoRefresh, refreshSeconds, loadSignal, loadScan]);
+
+  return (
+    <main className="market-dashboard">
+      <div className="market-intro">
+        <div>
+          <div className="eyebrow">
+            OPTIONS SCALPER <span className="session-tag">CE / PE ONLY</span>
+          </div>
+          <h1>Minute desk<span className="period-mark">.</span></h1>
+          <p>One leg at a time, with the premium, the stop and the exit already worked out.</p>
+        </div>
+        <div className="scalp-controls">
+          <button
+            className={autoRefresh ? 'refresh-button scalp-live-on' : 'refresh-button'}
+            onClick={() => setAutoRefresh(!autoRefresh)}
+          >
+            <span>{autoRefresh ? '◉' : '○'}</span>
+            {autoRefresh ? <>Live <Countdown seconds={tick} /></> : 'Paused'}
+          </button>
+          <button className="refresh-button" onClick={() => { loadSignal(); loadScan(); }}>
+            <span>↻</span> Refresh now
+          </button>
+        </div>
+      </div>
+
+      <div className="scalp-toolbar">
+        <label htmlFor="scalp-underlying">UNDERLYING</label>
+        <select id="scalp-underlying" value={underlying} onChange={(event) => setUnderlying(event.target.value)}>
+          <optgroup label="Indices">
+            {(universe.indices || []).map((symbol) => <option key={symbol} value={symbol}>{symbol}</option>)}
+          </optgroup>
+          <optgroup label={`F&O stocks (${(universe.stocks || []).length})`}>
+            {(universe.stocks || []).map((symbol) => <option key={symbol} value={symbol}>{symbol}</option>)}
+          </optgroup>
+        </select>
+
+        <div className="range-switch interval-switch" aria-label="Scalping timeframe">
+          {TIMEFRAMES.map(([value, label]) => (
+            <button
+              key={value}
+              className={timeframe === value ? 'range-active' : ''}
+              onClick={() => setTimeframe(value)}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+        <span className="toolbar-spacer" />
+        <span className="chart-instrument">{universe.source || ''}</span>
+      </div>
+
+      {error && <div role="alert" className="error-note">{error}</div>}
+
+      <div className="scalp-grid">
+        <div className="primary-column">
+          {loading && !signal ? (
+            <div className="market-card chart-placeholder">Reading the tape…</div>
+          ) : signal ? (
+            <SignalCard signal={signal} />
+          ) : null}
+        </div>
+
+        <aside className="secondary-column">
+          <section className="watch-card">
+            <div className="watch-heading">
+              <div>
+                <div className="eyebrow">WHERE THE MOVE IS</div>
+                <h2>Live scan</h2>
+              </div>
+              <span className="watch-count">{timeframe.toUpperCase()}</span>
+            </div>
+            <div className="watch-list">
+              {scanRows.length === 0 && <div className="inline-loading" style={{ padding: '18px 14px' }}>Scanning…</div>}
+              {scanRows.map((row) => (
+                <button
+                  key={row.underlying}
+                  className={`watch-row ${row.underlying === underlying ? 'watch-selected' : ''}`}
+                  onClick={() => setUnderlying(row.underlying)}
+                >
+                  <span className="watch-symbol">{row.underlying.slice(0, 2)}</span>
+                  <span className="watch-name">
+                    {row.underlying}
+                    <small>
+                      {row.action === 'BUY'
+                        ? `${whole(row.strike)} ${row.option_type} @ ${rupees(row.entry_premium)}`
+                        : row.action === 'ERROR' ? 'No data' : 'No setup'}
+                    </small>
+                  </span>
+                  {row.action === 'BUY' && (
+                    <span className={`signal-pill ${row.option_type === 'CE' ? 'buy' : 'sell'}`}>
+                      {row.option_type}
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          </section>
+        </aside>
+      </div>
+
+      <OptionChain underlying={underlying} />
+    </main>
+  );
+}

@@ -7,15 +7,33 @@ import yfinance as yf
 from kiteconnect import KiteConnect
 
 
+# Index underlyings are not plain NSE tradingsymbols, so each one needs an explicit
+# mapping for both data sources.
+INDEX_MAP = {
+    "NIFTY": {"yahoo": "^NSEI", "kite": "NIFTY 50", "exchange": "NSE"},
+    "BANKNIFTY": {"yahoo": "^NSEBANK", "kite": "NIFTY BANK", "exchange": "NSE"},
+    "FINNIFTY": {"yahoo": "NIFTY_FIN_SERVICE.NS", "kite": "NIFTY FIN SERVICE", "exchange": "NSE"},
+    "MIDCPNIFTY": {"yahoo": "^NSEMDCP50", "kite": "NIFTY MID SELECT", "exchange": "NSE"},
+    "SENSEX": {"yahoo": "^BSESN", "kite": "SENSEX", "exchange": "BSE"},
+    "BANKEX": {"yahoo": "^BSESN", "kite": "BANKEX", "exchange": "BSE"},
+}
+
+
 def yahoo_symbol(symbol):
     normalized = (symbol or "").strip().upper()
     if not normalized:
         raise ValueError("A stock symbol is required.")
-    if normalized == "NIFTY":
-        return "^NSEI"
-    if normalized == "SENSEX":
-        return "^BSESN"
+    if normalized in INDEX_MAP:
+        return INDEX_MAP[normalized]["yahoo"]
     return normalized if "." in normalized else f"{normalized}.NS"
+
+
+def broker_symbol(symbol):
+    """Return the (exchange, tradingsymbol) pair Kite expects for an underlying."""
+    normalized = (symbol or "").strip().upper().removesuffix(".NS")
+    if normalized in INDEX_MAP:
+        return INDEX_MAP[normalized]["exchange"], INDEX_MAP[normalized]["kite"]
+    return "NSE", normalized
 
 
 def _kite_client():
@@ -55,12 +73,7 @@ def _instrument_tokens(exchange, api_key, access_token):
 def _fetch_kite_history(client, symbol, period, interval):
     api_key = os.getenv("KITE_API_KEY") or os.getenv("ZERODHA_API_KEY")
     access_token = os.getenv("KITE_ACCESS_TOKEN") or os.getenv("ZERODHA_ACCESS_TOKEN")
-    normalized = (symbol or "").strip().upper().removesuffix(".NS")
-    exchange = "NSE"
-    if normalized == "NIFTY":
-        normalized = "NIFTY 50"
-    elif normalized == "SENSEX":
-        exchange = "BSE"
+    exchange, normalized = broker_symbol(symbol)
     tokens = _instrument_tokens(exchange, api_key, access_token)
     instrument_token = tokens.get(normalized)
     if instrument_token is None:
@@ -117,12 +130,7 @@ def fetch_latest_quote(symbol):
     if not normalized:
         raise ValueError("A symbol is required.")
 
-    exchange, trading_symbol = "NSE", normalized
-    if normalized == "NIFTY":
-        trading_symbol = "NIFTY 50"
-    elif normalized == "SENSEX":
-        exchange = "BSE"
-        trading_symbol = "SENSEX"
+    exchange, trading_symbol = broker_symbol(normalized)
 
     client = _kite_client()
     if client is not None:

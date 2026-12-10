@@ -3,12 +3,9 @@ import axios from 'axios';
 import MarketChart from './MarketChart';
 
 const API = 'http://localhost:5001/api';
-const STOCKS = ['SBIN', 'INFY', 'TCS', 'RELIANCE', 'HDFCBANK', 'LT', 'MARUTI', 'SUNPHARMA', 'WIPRO', 'BAJAJ-AUTO'];
-const CHART_CHOICES = [
-  { symbol: 'NIFTY', label: 'NIFTY 50', group: 'INDEX' },
-  { symbol: 'SENSEX', label: 'SENSEX', group: 'INDEX' },
-  ...STOCKS.map((symbol) => ({ symbol, label: symbol, group: 'STOCKS' })),
-];
+const INDEX_LABELS = { NIFTY: 'NIFTY 50', BANKNIFTY: 'BANK NIFTY', FINNIFTY: 'FIN NIFTY', MIDCPNIFTY: 'MIDCAP SELECT', SENSEX: 'SENSEX' };
+const FALLBACK_INDICES = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX'];
+const FALLBACK_STOCKS = ['SBIN', 'INFY', 'TCS', 'RELIANCE', 'HDFCBANK', 'LT', 'MARUTI', 'SUNPHARMA', 'WIPRO', 'BAJAJ-AUTO'];
 
 const currency = (value) => Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const todayLabel = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: '2-digit', month: 'long' }).format(new Date()).toUpperCase();
@@ -28,10 +25,11 @@ function IndexTile({ item, onClick, active }) {
 }
 
 export default function Dashboard({ chartTarget }) {
+  const [universe, setUniverse] = useState({ indices: FALLBACK_INDICES, stocks: FALLBACK_STOCKS });
   const [selectedStock, setSelectedStock] = useState('SBIN');
   const [chartSymbol, setChartSymbol] = useState('NIFTY');
   const [range, setRange] = useState('1D');
-  const [interval, setCandleInterval] = useState('5m');
+  const [interval, setCandleInterval] = useState('1m');
   const [chart, setChart] = useState(null);
   const [quote, setQuote] = useState(null);
   const [quoteError, setQuoteError] = useState('');
@@ -101,6 +99,14 @@ export default function Dashboard({ chartTarget }) {
     if (chartTarget?.symbol) setChartSymbol(chartTarget.symbol);
   }, [chartTarget]);
   useEffect(() => {
+    axios.get(`${API}/options/universe`)
+      .then((response) => setUniverse({
+        indices: response.data.indices?.length ? response.data.indices : FALLBACK_INDICES,
+        stocks: response.data.stocks?.length ? response.data.stocks : FALLBACK_STOCKS,
+      }))
+      .catch(() => {});
+  }, []);
+  useEffect(() => {
     const loadIndices = () => axios.get(`${API}/indices`).then((response) => setIndices(response.data.indices || [])).catch(() => setIndices([]));
     loadIndices();
     const timer = window.setInterval(loadIndices, 30000);
@@ -112,13 +118,14 @@ export default function Dashboard({ chartTarget }) {
     setRange(nextRange);
     if (nextRange === '1W') setCandleInterval('15m');
     else if (nextRange === '1M' || nextRange === '3M') setCandleInterval('1d');
-    else if (interval === '1d') setCandleInterval('5m');
+    else if (interval === '1d') setCandleInterval('1m');
   };
   const changeInterval = (nextInterval) => {
     setCandleInterval(nextInterval);
     setRange('1D');
   };
-  const selectedChartLabel = CHART_CHOICES.find((item) => item.symbol === chartSymbol)?.label || chartSymbol;
+  const selectedChartLabel = INDEX_LABELS[chartSymbol] || chartSymbol;
+  const STOCKS = universe.stocks;
 
   return (
     <main className="market-dashboard">
@@ -143,8 +150,8 @@ export default function Dashboard({ chartTarget }) {
           <div className="chart-toolbar">
             <label htmlFor="chart-symbol">CHARTING</label>
             <select id="chart-symbol" value={chartSymbol} onChange={(event) => setChartSymbol(event.target.value)}>
-              <optgroup label="Indices"><option value="NIFTY">NIFTY 50</option><option value="SENSEX">SENSEX</option></optgroup>
-              <optgroup label="F&O stocks">{STOCKS.map((symbol) => <option key={symbol} value={symbol}>{symbol}</option>)}</optgroup>
+              <optgroup label="Indices">{universe.indices.map((symbol) => <option key={symbol} value={symbol}>{INDEX_LABELS[symbol] || symbol}</option>)}</optgroup>
+              <optgroup label={`F&O stocks (${STOCKS.length})`}>{STOCKS.map((symbol) => <option key={symbol} value={symbol}>{symbol}</option>)}</optgroup>
             </select>
             <span className="toolbar-spacer" />
             <span className="chart-instrument">{selectedChartLabel}</span>
@@ -176,8 +183,8 @@ export default function Dashboard({ chartTarget }) {
           <section className="watch-card" id="fo-watchlist">
             <div className="watch-heading"><div><div className="eyebrow">YOUR LIST</div><h2>F&O watchlist</h2></div><span className="watch-count">{STOCKS.length} SCRIPTS</span></div>
             <div className="watch-list">
-              {STOCKS.map((symbol, index) => <button key={symbol} className={selectedStock === symbol ? 'watch-row watch-selected' : 'watch-row'} onClick={() => { setSelectedStock(symbol); if (index < 4) setChartSymbol(symbol); }}>
-                <span className="watch-symbol">{symbol.slice(0, 2)}</span><span className="watch-name">{symbol}<small>{index % 2 === 0 ? 'NSE · EQ' : 'NSE · F&O'}</small></span><span className="watch-arrow">↗</span>
+              {STOCKS.map((symbol) => <button key={symbol} className={selectedStock === symbol ? 'watch-row watch-selected' : 'watch-row'} onClick={() => { setSelectedStock(symbol); setChartSymbol(symbol); }}>
+                <span className="watch-symbol">{symbol.slice(0, 2)}</span><span className="watch-name">{symbol}<small>NSE · F&O</small></span><span className="watch-arrow">↗</span>
               </button>)}
             </div>
           </section>

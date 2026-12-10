@@ -1,73 +1,67 @@
-import math
+from datetime import date
 
-class BlackScholesCalculator:
-    @staticmethod
-    def calculate_greeks(S, K, T, r, sigma, option_type='CALL'):
-        """Calculate Greeks using Black-Scholes model"""
-        from math import log, sqrt, exp
-        from scipy.stats import norm
-        
-        d1 = (log(S/K) + (r + 0.5*sigma**2)*T) / (sigma*sqrt(T))
-        d2 = d1 - sigma*sqrt(T)
-        
-        if option_type == 'CALL':
-            delta = norm.cdf(d1)
-            gamma = norm.pdf(d1) / (S * sigma * sqrt(T))
-            vega = S * norm.pdf(d1) * sqrt(T) / 100
-            theta = (-(S * norm.pdf(d1) * sigma) / (2*sqrt(T)) - r*K*exp(-r*T)*norm.cdf(d2)) / 365
-        else:  # PUT
-            delta = norm.cdf(d1) - 1
-            gamma = norm.pdf(d1) / (S * sigma * sqrt(T))
-            vega = S * norm.pdf(d1) * sqrt(T) / 100
-            theta = (-(S * norm.pdf(d1) * sigma) / (2*sqrt(T)) + r*K*exp(-r*T)*norm.cdf(-d2)) / 365
-        
-        return {
-            'delta': round(delta, 4),
-            'gamma': round(gamma, 6),
-            'vega': round(vega, 4),
-            'theta': round(theta, 4)
+from data_fetcher import _kite_client, fetch_history, get_market_instruments
+from strategy import generate_signal
+
+
+def get_option_suggestions(symbol):
+    """Return a near-ATM call/put quote and a signal-aligned educational idea."""
+    client = _kite_client()
+    if client is None:
+        raise ValueError("Set KITE_API_KEY and a fresh KITE_ACCESS_TOKEN to load option contracts.")
+
+    normalized = (symbol or "").strip().upper()
+    if not normalized:
+        raise ValueError("A stock symbol is required.")
+
+    underlying_history = fetch_history(normalized, period="3mo", interval="1d")
+    signal = generate_signal(normalized, underlying_history)
+    underlying_price = signal["price"]
+    contracts = [
+        item for item in get_market_instruments("NFO")
+        if (item.get("name") or "").upper() == normalized
+        and item.get("instrument_type") in {"CE", "PE"}
+        and item.get("expiry")
+        and item["expiry"] >= date.today()
+    ]
+    if not contracts:
+        raise ValueError(f"No live NSE options contracts were found for {normalized}.")
+
+    expiry = min(item["expiry"] for item in contracts)
+    expiry_contracts = [item for item in contracts if item["expiry"] == expiry]
+    strike = min({float(item["strike"]) for item in expiry_contracts}, key=lambda value: abs(value - underlying_price))
+    at_strike = [item for item in expiry_contracts if float(item["strike"]) == strike]
+    by_type = {item["instrument_type"]: item for item in at_strike}
+
+    quote_keys = [f"NFO:{item['tradingsymbol']}" for item in by_type.values()]
+    quotes = client.ltp(*quote_keys) if quote_keys else {}
+    option_quotes = {}
+    for option_type, contract in by_type.items():
+        key = f"NFO:{contract['tradingsymbol']}"
+        quote = quotes.get(key, {})
+        option_quotes[option_type] = {
+            "tradingsymbol": contract["tradingsymbol"],
+            "strike": float(contract["strike"]),
+            "expiry": expiry.isoformat(),
+            "lot_size": int(contract["lot_size"]),
+            "last_price": round(float(quote.get("last_price", contract.get("last_price", 0))), 2),
+            "instrument_token": contract["instrument_token"],
         }
 
-class OptionsStrategy:
-    def __init__(self):
-        self.strike_step = 100
-    
-    def get_atm_strike(self, price):
-        """Get At-The-Money strike"""
-        return (round(price / self.strike_step) * self.strike_step)
-    
-    def get_option_suggestions(self, symbol, price=None):
-        """Get call/put suggestions with Greeks"""
-        if price is None:
-            price = 500
-        
-        atm_strike = self.get_atm_strike(price)
-        itm_strike = atm_strike - self.strike_step
-        otm_strike = atm_strike + self.strike_step
-        
-        Greeks_atm_call = BlackScholesCalculator.calculate_greeks(price, atm_strike, 0.05, 0.05, 0.25, 'CALL')
-        Greeks_atm_put = BlackScholesCalculator.calculate_greeks(price, atm_strike, 0.05, 0.05, 0.25, 'PUT')
-        
-        return {
-            'symbol': symbol,
-            'current_price': price,
-            'atm_strike': atm_strike,
-            'call_suggestion': {
-                'strike': atm_strike,
-                'type': 'CALL',
-                'signal': 'BUY' if price < atm_strike else 'SELL',
-                'greeks': Greeks_atm_call
-            },
-            'put_suggestion': {
-                'strike': atm_strike,
-                'type': 'PUT',
-                'signal': 'SELL' if price > atm_strike else 'BUY',
-                'greeks': Greeks_atm_put
-            },
-            'confidence': 0.72
-        }
-
-def get_option_suggestions(symbol, price=None):
-    """Get option suggestions for symbol"""
-    strategy = OptionsStrategy()
-    return strategy.get_option_suggestions(symbol, price)
+    bias = signal["signal"]
+    suggested_type = "CE" if bias == "BUY" else "PE" if bias == "SELL" else None
+    suggestion = option_quotes.get(suggested_type) if suggested_type else None
+    return {
+        "symbol": normalized,
+        "underlying_price": underlying_price,
+        "underlying_signal": bias,
+        "rsi": signal["rsi"],
+        "macd": signal["macd"],
+        "expiry": expiry.isoformat(),
+        "atm_strike": strike,
+        "suggested_type": suggested_type,
+        "suggestion": suggestion,
+        "options": {"call": option_quotes.get("CE"), "put": option_quotes.get("PE")},
+        "data_source": "Kite Connect",
+        "as_of": signal["as_of"],
+    }

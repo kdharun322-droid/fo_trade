@@ -1,128 +1,229 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
 
+const API = 'http://localhost:5001/api';
+
+const rupees = (value) => `₹${Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const whole = (value) => Number(value || 0).toLocaleString('en-IN', { maximumFractionDigits: 0 });
+const contractName = (order) => order.symbol;
+
 export default function PaperTradingDashboard() {
-  const [symbol, setSymbol] = useState('SBIN');
-  const [quantity, setQuantity] = useState(1);
-  const [price, setPrice] = useState(500);
-  const [orderType, setOrderType] = useState('BUY');
+  const [universe, setUniverse] = useState({ indices: ['NIFTY'], stocks: [] });
+  const [underlying, setUnderlying] = useState('NIFTY');
+  const [spec, setSpec] = useState(null);
+  const [chain, setChain] = useState(null);
+  const [expiry, setExpiry] = useState('');
+  const [strike, setStrike] = useState('');
+  const [optionType, setOptionType] = useState('CE');
+  const [premium, setPremium] = useState('');
+  const [lots, setLots] = useState(1);
+  const [side, setSide] = useState('BUY');
+
   const [orders, setOrders] = useState([]);
   const [portfolio, setPortfolio] = useState(null);
-  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [status, setStatus] = useState('');
 
-  const API = 'http://localhost:5001/api';
-  const STOCKS = ['SBIN', 'INFY', 'TCS', 'RELIANCE', 'HDFCBANK', 'LT', 'MARUTI', 'SUNPHARMA', 'WIPRO', 'BAJAJ-AUTO'];
+  const lotSize = spec?.lot_size || chain?.lot_size || 1;
+  const quantity = lotSize * Number(lots || 0);
+  const outlay = Number(premium || 0) * quantity;
 
-  const placeOrder = async () => {
-    setLoading(true);
-    try {
-      const response = await axios.post(`${API}/paper-trading/place-order`, {
-        symbol,
-        quantity: parseInt(quantity),
-        price: parseFloat(price),
-        order_type: orderType
-      });
-      setOrders([...orders, response.data]);
-      alert(`✅ Order placed: ${orderType} ${quantity} ${symbol} @ ₹${price}`);
-    } catch (error) {
-      alert('❌ Error placing order: ' + error.message);
-    }
-    setLoading(false);
-  };
+  useEffect(() => {
+    axios.get(`${API}/options/universe`).then((r) => setUniverse(r.data)).catch(() => {});
+  }, []);
 
-  const executeOrder = async (orderId, executedPrice) => {
-    try {
-      await axios.post(`${API}/paper-trading/execute-order`, {
-        order_id: orderId,
-        executed_price: parseFloat(executedPrice)
-      });
-      alert(`✅ Order ${orderId} executed!`);
-      fetchPortfolio();
-    } catch (error) {
-      alert('❌ Error executing order');
-    }
-  };
+  useEffect(() => {
+    setChain(null);
+    axios.get(`${API}/options/chain`, { params: { underlying, depth: 7 } })
+      .then((response) => {
+        setChain(response.data);
+        setSpec({ lot_size: response.data.lot_size });
+        setExpiry(response.data.expiry || '');
+        setStrike(String(response.data.atm_strike));
+        const atmRow = response.data.rows.find((row) => row.strike === response.data.atm_strike);
+        if (atmRow) setPremium(String(atmRow.call.premium));
+        setError('');
+      })
+      .catch((requestError) => setError(requestError.response?.data?.error || 'Could not load the chain.'));
+  }, [underlying]);
 
-  const fetchPortfolio = async () => {
+  // Keep the premium box in step with whichever leg is selected.
+  useEffect(() => {
+    if (!chain || !strike) return;
+    const row = chain.rows.find((item) => String(item.strike) === String(strike));
+    if (row) setPremium(String(optionType === 'CE' ? row.call.premium : row.put.premium));
+  }, [chain, strike, optionType]);
+
+  const refreshPortfolio = useCallback(async () => {
     try {
       const response = await axios.get(`${API}/paper-trading/portfolio`);
       setPortfolio(response.data.portfolio);
-    } catch (error) {
-      console.error('Error fetching portfolio');
+    } catch {
+      setPortfolio(null);
+    }
+  }, []);
+
+  useEffect(() => { refreshPortfolio(); }, [refreshPortfolio]);
+
+  const placeOrder = async () => {
+    setBusy(true);
+    setError('');
+    setStatus('');
+    const label = `${underlying} ${whole(strike)} ${optionType}`;
+    try {
+      const response = await axios.post(`${API}/paper-trading/place-order`, {
+        symbol: label, quantity, price: Number(premium), order_type: side,
+      });
+      setOrders((current) => [{ ...response.data, lots, lotSize, expiry, optionType }, ...current]);
+      setStatus(`${side} ${lots} lot${lots > 1 ? 's' : ''} of ${label} queued at ${rupees(premium)}.`);
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Could not place the paper order.');
+    } finally {
+      setBusy(false);
     }
   };
 
+  const executeOrder = async (order) => {
+    setError('');
+    try {
+      await axios.post(`${API}/paper-trading/execute-order`, {
+        order_id: order.order_id, executed_price: order.price,
+      });
+      setOrders((current) => current.map((item) => (
+        item.order_id === order.order_id ? { ...item, status: 'EXECUTED' } : item
+      )));
+      setStatus(`${order.order_id} filled at ${rupees(order.price)}.`);
+      refreshPortfolio();
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'That order could not be filled.');
+    }
+  };
+
+  const strikes = chain?.rows?.map((row) => row.strike) || [];
+
   return (
-    <div className="space-y-6">
-      {/* Order Placement Card */}
-      <div className="bg-gradient-to-br from-blue-900 to-blue-800 rounded-lg p-8 border border-blue-700">
-        <h2 className="text-2xl font-bold text-white mb-6">📝 Paper Trading - Place Mock Orders</h2>
-        
-        <div className="grid grid-cols-5 gap-4 mb-6">
-          <div>
-            <label className="text-gray-300 text-sm mb-2 block">Symbol</label>
-            <select value={symbol} onChange={(e) => setSymbol(e.target.value)} className="w-full bg-blue-700 text-white px-4 py-2 rounded border border-blue-600">
-              {STOCKS.map(s => <option key={s}>{s}</option>)}
+    <main className="market-dashboard">
+      <div className="market-intro">
+        <div>
+          <div className="eyebrow">PAPER BOOK <span className="session-tag">NO REAL MONEY</span></div>
+          <h1>Practise the leg<span className="period-mark">.</span></h1>
+          <p>Same contracts, same lot sizes, same premium. Only the money is imaginary.</p>
+        </div>
+        <button className="refresh-button" onClick={refreshPortfolio}><span>↻</span> Refresh book</button>
+      </div>
+
+      {error && <div role="alert" className="error-note">{error}</div>}
+      {status && <div className="paper-status">{status}</div>}
+
+      <section className="market-card ticket-card">
+        <div className="section-heading">
+          <div><div className="eyebrow">ORDER TICKET</div><h2>Build a position</h2></div>
+          <span className="chain-meta">{chain ? `spot ${whole(chain.spot)} · lot ${lotSize}` : 'loading chain…'}</span>
+        </div>
+
+        <div className="ticket-grid">
+          <label>
+            <span className="small-label">UNDERLYING</span>
+            <select value={underlying} onChange={(event) => setUnderlying(event.target.value)}>
+              <optgroup label="Indices">
+                {(universe.indices || []).map((item) => <option key={item}>{item}</option>)}
+              </optgroup>
+              <optgroup label="F&O stocks">
+                {(universe.stocks || []).map((item) => <option key={item}>{item}</option>)}
+              </optgroup>
             </select>
-          </div>
-          
-          <div>
-            <label className="text-gray-300 text-sm mb-2 block">Quantity</label>
-            <input type="number" value={quantity} onChange={(e) => setQuantity(e.target.value)} className="w-full bg-blue-700 text-white px-4 py-2 rounded border border-blue-600" />
-          </div>
-          
-          <div>
-            <label className="text-gray-300 text-sm mb-2 block">Price</label>
-            <input type="number" value={price} onChange={(e) => setPrice(e.target.value)} className="w-full bg-blue-700 text-white px-4 py-2 rounded border border-blue-600" />
-          </div>
-          
-          <div>
-            <label className="text-gray-300 text-sm mb-2 block">Type</label>
-            <select value={orderType} onChange={(e) => setOrderType(e.target.value)} className="w-full bg-blue-700 text-white px-4 py-2 rounded border border-blue-600">
-              <option>BUY</option>
-              <option>SELL</option>
+          </label>
+
+          <label>
+            <span className="small-label">EXPIRY</span>
+            <select value={expiry} onChange={(event) => setExpiry(event.target.value)}>
+              {(chain?.expiries || []).map((item) => <option key={item}>{item}</option>)}
             </select>
-          </div>
-          
-          <div className="flex items-end">
-            <button onClick={placeOrder} disabled={loading} className="w-full bg-green-600 hover:bg-green-700 text-white font-bold py-2 rounded transition">
-              {loading ? 'Placing...' : 'Place Order'}
+          </label>
+
+          <label>
+            <span className="small-label">STRIKE</span>
+            <select value={strike} onChange={(event) => setStrike(event.target.value)}>
+              {strikes.map((item) => (
+                <option key={item} value={item}>
+                  {whole(item)}{item === chain?.atm_strike ? ' (ATM)' : ''}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            <span className="small-label">LEG</span>
+            <div className="range-switch leg-switch">
+              <button className={optionType === 'CE' ? 'range-active' : ''} onClick={() => setOptionType('CE')}>CALL</button>
+              <button className={optionType === 'PE' ? 'range-active' : ''} onClick={() => setOptionType('PE')}>PUT</button>
+            </div>
+          </label>
+
+          <label>
+            <span className="small-label">PREMIUM</span>
+            <input type="number" step="0.05" value={premium} onChange={(event) => setPremium(event.target.value)} />
+          </label>
+
+          <label>
+            <span className="small-label">LOTS</span>
+            <input type="number" min="1" value={lots} onChange={(event) => setLots(event.target.value)} />
+          </label>
+
+          <label>
+            <span className="small-label">SIDE</span>
+            <div className="range-switch leg-switch">
+              <button className={side === 'BUY' ? 'range-active' : ''} onClick={() => setSide('BUY')}>BUY</button>
+              <button className={side === 'SELL' ? 'range-active' : ''} onClick={() => setSide('SELL')}>SELL</button>
+            </div>
+          </label>
+
+          <div className="ticket-submit">
+            <button className="ticket-button" onClick={placeOrder} disabled={busy || !strike || !premium}>
+              {busy ? 'Placing…' : `${side} ${underlying} ${whole(strike)} ${optionType}`}
             </button>
           </div>
         </div>
-      </div>
 
-      {/* Orders Table */}
+        <div className="ticket-summary">
+          <span>QTY <b>{quantity}</b> ({lots} × {lotSize})</span>
+          <span>OUTLAY <b>{rupees(outlay)}</b></span>
+          <span>CONTRACT <b>{underlying} {whole(strike)} {optionType}</b></span>
+          <span>EXPIRY <b>{expiry || '—'}</b></span>
+        </div>
+      </section>
+
       {orders.length > 0 && (
-        <div className="bg-slate-800 rounded-lg p-6 border border-slate-700">
-          <h3 className="text-xl font-bold text-white mb-4">📋 Open Orders</h3>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="bg-slate-700">
-                <tr>
-                  <th className="px-4 py-2 text-left">Order ID</th>
-                  <th className="px-4 py-2 text-left">Symbol</th>
-                  <th className="px-4 py-2 text-left">Type</th>
-                  <th className="px-4 py-2 text-left">Qty</th>
-                  <th className="px-4 py-2 text-left">Price</th>
-                  <th className="px-4 py-2 text-left">Status</th>
-                  <th className="px-4 py-2 text-left">Action</th>
+        <section className="market-card chain-card">
+          <div className="section-heading">
+            <div><div className="eyebrow">ORDER BOOK</div><h2>Paper orders</h2></div>
+            <span className="watch-count">{orders.length}</span>
+          </div>
+          <div className="chain-scroll">
+            <table className="chain-table book-table">
+              <thead>
+                <tr className="chain-subhead">
+                  <th>Order</th><th>Contract</th><th>Side</th><th>Lots</th><th>Qty</th>
+                  <th>Premium</th><th>Outlay</th><th>Status</th><th />
                 </tr>
               </thead>
               <tbody>
-                {orders.map((order, idx) => (
-                  <tr key={idx} className="border-t border-slate-700 hover:bg-slate-700">
-                    <td className="px-4 py-3 text-blue-400">{order.order_id}</td>
-                    <td className="px-4 py-3 font-bold">{order.symbol}</td>
-                    <td className="px-4 py-3"><span className={order.type === 'BUY' ? 'text-green-400' : 'text-red-400'}>{order.type}</span></td>
-                    <td className="px-4 py-3">{order.quantity}</td>
-                    <td className="px-4 py-3">₹{order.price}</td>
-                    <td className="px-4 py-3"><span className="bg-yellow-900 text-yellow-300 px-2 py-1 rounded text-xs">{order.status}</span></td>
-                    <td className="px-4 py-3">
+                {orders.map((order) => (
+                  <tr key={order.order_id}>
+                    <td className="chain-dim">{order.order_id}</td>
+                    <td className="book-contract">{contractName(order)}</td>
+                    <td className={order.type === 'BUY' ? 'positive' : 'negative'}>{order.type}</td>
+                    <td>{order.lots}</td>
+                    <td>{order.quantity}</td>
+                    <td>{rupees(order.price)}</td>
+                    <td>{rupees(order.price * order.quantity)}</td>
+                    <td>
+                      <span className={`signal-pill ${order.status === 'EXECUTED' ? 'buy' : 'hold'}`}>{order.status}</span>
+                    </td>
+                    <td>
                       {order.status === 'PENDING' && (
-                        <button onClick={() => executeOrder(order.order_id, order.price)} className="bg-blue-600 hover:bg-blue-700 text-white px-3 py-1 rounded text-xs">
-                          Execute
-                        </button>
+                        <button className="mini-button" onClick={() => executeOrder(order)}>Fill</button>
                       )}
                     </td>
                   </tr>
@@ -130,38 +231,27 @@ export default function PaperTradingDashboard() {
               </tbody>
             </table>
           </div>
-        </div>
+        </section>
       )}
 
-      {/* Portfolio Summary */}
       {portfolio && (
-        <div className="grid grid-cols-5 gap-4">
-          <div className="bg-gradient-to-br from-purple-900 to-purple-800 rounded-lg p-4 border border-purple-700">
-            <p className="text-gray-300 text-sm mb-1">Initial Capital</p>
-            <p className="text-2xl font-bold text-white">₹{portfolio.initial_capital?.toLocaleString('en-IN')}</p>
+        <section className="market-card chain-card">
+          <div className="section-heading">
+            <div><div className="eyebrow">POSITION SUMMARY</div><h2>Paper book</h2></div>
           </div>
-          <div className="bg-gradient-to-br from-blue-900 to-blue-800 rounded-lg p-4 border border-blue-700">
-            <p className="text-gray-300 text-sm mb-1">Cash Balance</p>
-            <p className="text-2xl font-bold text-white">₹{portfolio.cash_balance?.toLocaleString('en-IN')}</p>
+          <div className="book-stats">
+            <div><span className="small-label">STARTING CAPITAL</span><strong>{rupees(portfolio.initial_capital)}</strong></div>
+            <div><span className="small-label">CASH</span><strong>{rupees(portfolio.cash_balance)}</strong></div>
+            <div><span className="small-label">BOOK VALUE</span><strong>{rupees(portfolio.portfolio_value)}</strong></div>
+            <div>
+              <span className="small-label">P&L</span>
+              <strong className={portfolio.total_pnl >= 0 ? 'positive' : 'negative'}>{rupees(portfolio.total_pnl)}</strong>
+              <small className={portfolio.total_pnl >= 0 ? 'positive' : 'negative'}>{portfolio.total_pnl_percent}%</small>
+            </div>
+            <div><span className="small-label">FILLS</span><strong>{portfolio.total_trades}</strong></div>
           </div>
-          <div className="bg-gradient-to-br from-indigo-900 to-indigo-800 rounded-lg p-4 border border-indigo-700">
-            <p className="text-gray-300 text-sm mb-1">Portfolio Value</p>
-            <p className="text-2xl font-bold text-white">₹{portfolio.portfolio_value?.toLocaleString('en-IN')}</p>
-          </div>
-          <div className={`bg-gradient-to-br ${portfolio.total_pnl >= 0 ? 'from-green-900 to-green-800 border-green-700' : 'from-red-900 to-red-800 border-red-700'} rounded-lg p-4 border`}>
-            <p className="text-gray-300 text-sm mb-1">Total P&L</p>
-            <p className={`text-2xl font-bold ${portfolio.total_pnl >= 0 ? 'text-green-400' : 'text-red-400'}`}>₹{portfolio.total_pnl?.toLocaleString('en-IN')}</p>
-          </div>
-          <div className="bg-gradient-to-br from-orange-900 to-orange-800 rounded-lg p-4 border border-orange-700">
-            <p className="text-gray-300 text-sm mb-1">P&L %</p>
-            <p className={`text-2xl font-bold ${portfolio.total_pnl_percent >= 0 ? 'text-green-400' : 'text-red-400'}`}>{portfolio.total_pnl_percent}%</p>
-          </div>
-        </div>
+        </section>
       )}
-
-      <button onClick={fetchPortfolio} className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded">
-        📊 Refresh Portfolio
-      </button>
-    </div>
+    </main>
   );
 }

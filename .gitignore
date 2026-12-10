@@ -55,3 +55,7 @@ logs/
 .pytest_cache/
 .coverage
 htmlcov/
+
+# Build output
+build/
+dist/

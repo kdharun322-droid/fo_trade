@@ -34,7 +34,7 @@ export default function MarketChart({ bars = [], loading, symbol, range, interva
       <div className="chart-heading">
         <div>
           <div className="eyebrow">PRICE ACTION <span className="live-dot" /></div>
-          <div className="chart-quote">{symbol}<span className="chart-unit"> · {{ '1m': '1 MIN', '5m': '5 MIN', '15m': '15 MIN', '1d': '1 DAY' }[interval]} CANDLES</span></div>
+          <div className="chart-quote">{symbol}<span className="chart-unit"> · {{ '1m': '1 MIN', '3m': '3 MIN', '5m': '5 MIN', '15m': '15 MIN', '1d': '1 DAY' }[interval]} CANDLES</span></div>
         </div>
         <div className="chart-head-controls">
           {quote && <div className="latest-quote">
@@ -45,7 +45,7 @@ export default function MarketChart({ bars = [], loading, symbol, range, interva
           <div className="chart-switch-groups">
             <div className="range-switch interval-switch" aria-label="Candle interval">
               {[
-                ['1m', '1m'], ['5m', '5m'], ['15m', '15m'], ['1d', '1D'],
+                ['1m', '1m'], ['3m', '3m'], ['5m', '5m'], ['15m', '15m'], ['1d', '1D'],
               ].map(([value, label]) => (
                 <button key={value} className={interval === value ? 'range-active' : ''} onClick={() => onIntervalChange(value)}>{label}</button>
               ))}
