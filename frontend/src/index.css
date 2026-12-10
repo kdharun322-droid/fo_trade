@@ -136,9 +136,12 @@ button { color: inherit; }
 .signal-pill.buy { color: #116d56; background: #cce9de; }
 .signal-pill.sell { color: #a22f27; background: #f6d3c6; }
 .signal-pill.hold { color: #775d0d; background: #f5e7b5; }
+/* Deliberately not a traffic light: this one reports a state, not a call. */
+.signal-pill.reading { color: #6b6353; background: #e6dcc6; border: 1px solid #cdbfa2; }
 .signal-stat { display: grid; gap: 4px; margin-left: auto; }
 .signal-stat strong { font-size: 15px; }
 .signal-caption { margin: 0; color: var(--muted); font: 9px 'DM Mono', monospace; }
+.signal-untested { margin: 6px 0 0; padding: 7px 9px; border-left: 2px solid #b5a484; background: #efe5cd; color: #6b6353; font: 9px/1.5 'DM Mono', monospace; }
 .watch-card { border: 1px solid var(--line); border-radius: 7px; background: #e8d6b6; overflow: hidden; }
 .watch-heading { padding: 16px 15px 12px; }
 .watch-count { padding: 4px 6px; border: 1px solid #b5a484; border-radius: 3px; color: #766d5c; font: 9px 'DM Mono', monospace; }

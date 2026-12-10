@@ -24,6 +24,11 @@ function IndexTile({ item, onClick, active }) {
   </button>;
 }
 
+// The API answers BUY / SELL / HOLD. On a daily chart that is a state which
+// holds for weeks, and it has been measured as unprofitable, so it is shown
+// as the reading it is rather than as an instruction.
+const READING = { BUY: 'MACD ABOVE SIGNAL', SELL: 'MACD BELOW SIGNAL', HOLD: 'NO CLEAR READING' };
+
 export default function Dashboard({ chartTarget }) {
   const [universe, setUniverse] = useState({ indices: FALLBACK_INDICES, stocks: FALLBACK_STOCKS });
   const [selectedStock, setSelectedStock] = useState('SBIN');
@@ -161,7 +166,7 @@ export default function Dashboard({ chartTarget }) {
           {chart && <div className="chart-footnote">Source: {chart.data_source} <span>·</span> Updated {new Date(chart.as_of).toLocaleString()}</div>}
           <section className="market-card signal-card">
             <div className="section-heading">
-              <div><div className="eyebrow">TECHNICAL SETUP</div><h2>Stock signal</h2></div>
+              <div><div className="eyebrow">DAILY INDICATOR</div><h2>MACD and RSI reading</h2></div>
               <select aria-label="Select stock for signal" value={selectedStock} onChange={(event) => setSelectedStock(event.target.value)}>
                 {STOCKS.map((symbol) => <option value={symbol} key={symbol}>{symbol}</option>)}
               </select>
@@ -170,11 +175,12 @@ export default function Dashboard({ chartTarget }) {
             {signalLoading ? <div className="inline-loading">Reading price history…</div> : signal && <>
               <div className="signal-summary">
                 <div><span className="small-label">LAST TRADED</span><strong>₹{currency(signal.price)}</strong><small className={signal.change_percent >= 0 ? 'positive' : 'negative'}>{signal.change_percent >= 0 ? '+' : ''}{signal.change_percent}% session change</small></div>
-                <span className={`signal-pill ${signal.signal.toLowerCase()}`}>{signal.signal}</span>
+                <span className="signal-pill reading">{READING[signal.signal] || signal.signal}</span>
                 <div className="signal-stat"><span className="small-label">RSI 14</span><strong>{signal.rsi}</strong></div>
                 <div className="signal-stat"><span className="small-label">MACD</span><strong>{signal.macd}</strong></div>
               </div>
-              <p className="signal-caption">MACD trend and RSI momentum · daily change vs previous close · {signal.data_source} · as of {new Date(signal.as_of).toLocaleString()}</p>
+              <p className="signal-caption">Daily 12/26/9 MACD against its signal line, with 14-period RSI · daily change vs previous close · {signal.data_source} · as of {new Date(signal.as_of).toLocaleString()}</p>
+              <p className="signal-untested">Where the daily MACD sits, not a trade call. Tested on NIFTY 5-minute data over 196 sessions: the crossover returned −1.46 points at 60 minutes against a cost hurdle of 18.25, with a hit rate under 50%. Nothing here is sized, costed or routed to the broker.</p>
             </>}
           </section>
         </div>
