@@ -24,8 +24,10 @@ import sys
 from pathlib import Path
 
 LABEL = "com.fotrade.recorder"
+REMINDER_LABEL = "com.fotrade.token-reminder"
 BACKEND = Path(__file__).resolve().parents[1]
 PLIST = Path.home() / "Library" / "LaunchAgents" / f"{LABEL}.plist"
+REMINDER_PLIST = Path.home() / "Library" / "LaunchAgents" / f"{REMINDER_LABEL}.plist"
 LOGS = BACKEND / "logs"
 
 
@@ -50,6 +52,26 @@ def definition():
     }
 
 
+def reminder_definition():
+    """Check the token on weekday mornings, well before the open.
+
+    08:45 leaves half an hour to log in. StartCalendarInterval is fine here, in
+    a way it would not be for the recorder: a missed reminder costs a prompt,
+    while a missed recording costs the session.
+    """
+    LOGS.mkdir(parents=True, exist_ok=True)
+    return {
+        "Label": REMINDER_LABEL,
+        "ProgramArguments": [_python(), "-m", "agent.remind"],
+        "WorkingDirectory": str(BACKEND),
+        "StartCalendarInterval": [{"Weekday": day, "Hour": 8, "Minute": 45}
+                                  for day in range(1, 6)],
+        "StandardOutPath": str(LOGS / "token-reminder.log"),
+        "StandardErrorPath": str(LOGS / "token-reminder.log"),
+        "EnvironmentVariables": {"PYTHONUNBUFFERED": "1"},
+    }
+
+
 def _launchctl(*arguments):
     return subprocess.run(["launchctl", *arguments], capture_output=True, text=True)
 
@@ -59,7 +81,19 @@ def _domain():
     return f"gui/{os.getuid()}"
 
 
+def _load(label, plist, payload):
+    plist.parent.mkdir(parents=True, exist_ok=True)
+    plist.write_bytes(plistlib.dumps(payload))
+    _launchctl("bootout", f"{_domain()}/{label}")          # Clear any earlier copy.
+    result = _launchctl("bootstrap", _domain(), str(plist))
+    if result.returncode != 0:
+        result = _launchctl("load", "-w", str(plist))
+    return result.returncode == 0
+
+
 def install():
+    if _load(REMINDER_LABEL, REMINDER_PLIST, reminder_definition()):
+        print(f"Installed {REMINDER_LABEL} (weekdays 08:45, checks the Kite token)")
     PLIST.parent.mkdir(parents=True, exist_ok=True)
     PLIST.write_bytes(plistlib.dumps(definition()))
     _launchctl("bootout", f"{_domain()}/{LABEL}")          # Clear any earlier copy.
@@ -79,12 +113,13 @@ def install():
 
 
 def uninstall():
-    result = _launchctl("bootout", f"{_domain()}/{LABEL}")
-    if result.returncode != 0:
-        _launchctl("unload", "-w", str(PLIST))
-    if PLIST.exists():
-        PLIST.unlink()
-    print(f"Removed {LABEL}. Recorded data is untouched.")
+    for label, plist in ((LABEL, PLIST), (REMINDER_LABEL, REMINDER_PLIST)):
+        result = _launchctl("bootout", f"{_domain()}/{label}")
+        if result.returncode != 0 and plist.exists():
+            _launchctl("unload", "-w", str(plist))
+        if plist.exists():
+            plist.unlink()
+    print(f"Removed {LABEL} and {REMINDER_LABEL}. Recorded data is untouched.")
 
 
 def status():

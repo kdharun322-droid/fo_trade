@@ -414,7 +414,12 @@ def kite_callback():
         global kite
         session = kite.generate_session(request.args.get('request_token'), api_secret=os.getenv('ZERODHA_API_SECRET'))
         kite.set_access_token(session['access_token'])
-        return jsonify({'access_token': session['access_token'], 'user_id': session.get('user_id'), 'status': 'authenticated'})
+        # Persist it. Holding the token only in memory meant a restart lost the
+        # session, and the recorder, which reads .env, never saw it at all.
+        from agent.auth import write_token
+        write_token(session['access_token'])
+        return jsonify({'user_id': session.get('user_id'), 'status': 'authenticated',
+                        'stored': True})
     except Exception as error:
         return _fail(str(error), 400)
 
