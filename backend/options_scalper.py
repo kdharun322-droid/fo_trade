@@ -58,11 +58,41 @@ def _atr(highs, lows, closes, period=14):
 
 
 def _vwap(highs, lows, closes, volumes):
+    """Volume-weighted average price, or None when there is no volume to weight by.
+
+    None, emphatically, and not the latest close. Returning the close made VWAP
+    equal to spot on every index — the exchange publishes no index volume — so
+    the comparison `spot > vwap` was false on every single bar and the signal
+    carried a permanent point against it.
+    """
     total_volume = sum(volumes)
     if not total_volume:
-        return closes[-1] if closes else 0.0
+        return None
     typical = [(h + l + c) / 3 for h, l, c in zip(highs, lows, closes)]
     return sum(t * v for t, v in zip(typical, volumes)) / total_volume
+
+
+def _session_anchor(highs, lows, closes, volumes):
+    """The session's average price, and an honest name for whichever one it is.
+
+    An index has no volume, so there the average is a plain one and is called a
+    session average rather than a VWAP. A stock has real volume and gets the
+    real thing. Either way it is a level price can actually be above or below,
+    which is the whole point of the term that uses it.
+    """
+    weighted = _vwap(highs, lows, closes, volumes)
+    if weighted is not None:
+        return weighted, "VWAP"
+    typical = [(h + l + c) / 3 for h, l, c in zip(highs, lows, closes)]
+    return (sum(typical) / len(typical) if typical else 0.0), "session average"
+
+
+def _todays_rows(frame):
+    """Just the latest session. An anchor that spans days anchors to nothing."""
+    if frame.empty:
+        return frame
+    last_day = frame.index[-1].date()
+    return frame[[stamp.date() == last_day for stamp in frame.index]]
 
 
 def _resample(frame, minutes):
@@ -95,14 +125,23 @@ def _read_momentum(frame):
     ema_slow = _ema(closes, 21)
     rsi = _rsi(closes, 9)
     atr = _atr(highs, lows, closes)
-    vwap = _vwap(highs, lows, closes, volumes)
     spot = closes[-1]
+
+    # Anchored to today only. The history fetch can span more than one session,
+    # and an average taken across days is not a level this session respects.
+    session = _todays_rows(frame)
+    anchor, anchor_label = _session_anchor(
+        [float(v) for v in session["High"].tolist()],
+        [float(v) for v in session["Low"].tolist()],
+        [float(v) for v in session["Close"].tolist()],
+        [float(v) for v in session["Volume"].fillna(0).tolist()])
 
     lookback = min(5, len(closes) - 1)
     roc = ((spot / closes[-1 - lookback]) - 1) * 100 if lookback else 0.0
+    has_volume = sum(volumes) > 0
     recent_volume = volumes[-1] if volumes else 0
     avg_volume = sum(volumes[-20:]) / max(len(volumes[-20:]), 1) if volumes else 0
-    volume_ratio = recent_volume / avg_volume if avg_volume else 1.0
+    volume_ratio = (recent_volume / avg_volume) if (has_volume and avg_volume) else None
 
     trend_up = ema_fast[-1] > ema_slow[-1]
     trend_strengthening = len(ema_fast) > 2 and (ema_fast[-1] - ema_slow[-1]) > (ema_fast[-2] - ema_slow[-2])
@@ -117,9 +156,11 @@ def _read_momentum(frame):
             "spot": round(spot, 2), "score": 0, "choppy": True,
             "reasons": [f"EMAs crossed {flips}x in the last 10 candles with no separation — chop, not trend"],
             "ema9": round(ema_fast[-1], 2), "ema21": round(ema_slow[-1], 2),
-            "rsi": round(rsi, 1), "vwap": round(vwap, 2), "atr": round(atr, 2),
-            "roc": round(roc, 3), "volume_ratio": round(volume_ratio, 2),
-            "ema_flips": flips,
+            "rsi": round(rsi, 1), "vwap": round(anchor, 2), "atr": round(atr, 2),
+            "anchor": round(anchor, 2), "anchor_label": anchor_label,
+            "roc": round(roc, 3),
+            "volume_ratio": round(volume_ratio, 2) if volume_ratio is not None else None,
+            "has_volume": has_volume, "ema_flips": flips,
         }
 
     score = 0
@@ -138,12 +179,14 @@ def _read_momentum(frame):
         score -= 1
         reasons.append("EMA gap widening downward")
 
-    if spot > vwap:
+    # Exactly equal scores nothing. It used to fall through to the bearish arm,
+    # which on an index was every bar of every session.
+    if spot > anchor:
         score += 1
-        reasons.append("Price above VWAP")
-    else:
+        reasons.append(f"Price above {anchor_label}")
+    elif spot < anchor:
         score -= 1
-        reasons.append("Price below VWAP")
+        reasons.append(f"Price below {anchor_label}")
 
     if 55 <= rsi <= 72:
         score += 1
@@ -165,7 +208,8 @@ def _read_momentum(frame):
         score -= 1
         reasons.append(f"Down {roc:.2f}% over last {lookback} candles")
 
-    if volume_ratio > 1.3:
+    # Skipped outright without volume, rather than scored on a ratio of one.
+    if volume_ratio is not None and volume_ratio > 1.3:
         score += 1 if trend_up else -1
         reasons.append(f"Volume {volume_ratio:.1f}x the recent average")
 
@@ -178,10 +222,13 @@ def _read_momentum(frame):
         "ema9": round(ema_fast[-1], 2),
         "ema21": round(ema_slow[-1], 2),
         "rsi": round(rsi, 1),
-        "vwap": round(vwap, 2),
+        "vwap": round(anchor, 2),
+        "anchor": round(anchor, 2),
+        "anchor_label": anchor_label,
         "atr": round(atr, 2),
         "roc": round(roc, 3),
-        "volume_ratio": round(volume_ratio, 2),
+        "volume_ratio": round(volume_ratio, 2) if volume_ratio is not None else None,
+        "has_volume": has_volume,
     }
 
 
@@ -257,7 +304,7 @@ def scalp_signal(underlying, timeframe="1m", expiry=None, stop_pct=25, target_pc
         warnings.append(f"Only {left} minutes to close, exit before the last 5 minutes.")
     if expected_minutes > max(left, 1):
         warnings.append("Target needs more time than the session has left at the current pace.")
-    if momentum["volume_ratio"] < 0.8:
+    if momentum["volume_ratio"] is not None and momentum["volume_ratio"] < 0.8:
         warnings.append("Volume is below average, fills may slip on this leg.")
 
     return {
