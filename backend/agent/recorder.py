@@ -99,7 +99,7 @@ def record_chain(symbol, store, expiry=None, strikes_each_side=STRIKES_EACH_SIDE
     client = _kite_client()
     if client is None:
         logging.info("No Kite credentials, so the chain and book are skipped for %s. "
-                     "Set ZERODHA_API_KEY and ZERODHA_ACCESS_TOKEN in backend/.env", symbol)
+                     "Set ZERODHA_API_KEY and run ./fo auth refresh", symbol)
         return 0
 
     spec = contract_spec(symbol)

@@ -1,0 +1,28 @@
+#!/bin/sh
+# Run an agent command with the project's own interpreter.
+#
+# `python` is not on every PATH and the dependencies live in the venv, so a bare
+# `python -m agent.something` fails in two different ways depending on the
+# machine. This removes both: ./fo auth refresh, ./fo collect check.
+here=$(cd "$(dirname "$0")" && pwd)
+if [ ! -x "$here/venv/bin/python" ]; then
+  echo "No interpreter at $here/venv/bin/python"
+  echo "Create it with:  python3 -m venv venv && ./venv/bin/pip install --only-binary=:all: -r requirements.txt"
+  exit 1
+fi
+if [ -z "$1" ]; then
+  echo "usage: ./fo <command> [args]"
+  echo
+  echo "  ./fo auth refresh      get today's Kite token and restart the recorder"
+  echo "  ./fo auth check        is the stored token still good"
+  echo "  ./fo collect check     are the credentials working, and what is the real spread"
+  echo "  ./fo collect status    what has been recorded so far"
+  echo "  ./fo collect once      record one pass now"
+  echo "  ./fo schedule status   are the background jobs running"
+  echo "  ./fo report            run the backtest harness"
+  echo "  ./fo hunt              scan candidate signals"
+  exit 1
+fi
+command=$1
+shift
+cd "$here" && exec ./venv/bin/python -m "agent.$command" "$@"

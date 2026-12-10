@@ -57,12 +57,12 @@ def check(symbol="NIFTY"):
     print(f"token      {'set' if token else 'not set (or still a placeholder)'}")
     if key and secret and not token:
         print("\nKey and secret are in, so the only thing missing is today's token.")
-        print("Get one with:  python -m agent.auth refresh")
+        print("Get one with:  ./fo auth refresh")
         print("Bars are still being recorded; the chain and book are not.")
         return False
     if not (key and token):
         print("\nAdd ZERODHA_API_KEY and ZERODHA_API_SECRET to backend/.env,")
-        print("then run:  python -m agent.auth refresh")
+        print("then run:  ./fo auth refresh")
         print("Bars are still being recorded; the chain and book are not.")
         return False
 

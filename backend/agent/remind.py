@@ -22,7 +22,7 @@ def main():
     if check():
         return 0
     notify("Kite token expired",
-           "Run: python -m agent.auth refresh — the recorder is not collecting the chain.")
+           "Run: ./fo auth refresh — the recorder is not collecting the chain.")
     print("Notified. The token needs refreshing before the open.")
     return 1
 

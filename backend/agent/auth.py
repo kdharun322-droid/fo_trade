@@ -179,7 +179,7 @@ def restart_recorder():
         print("Recorder restarted with the new token.")
     else:
         print("Recorder not restarted (it may not be installed). "
-              "Run: python -m agent.schedule install")
+              "Run: ./fo schedule install")
 
 
 def check():
