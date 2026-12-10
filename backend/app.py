@@ -7,6 +7,7 @@ from flask import Flask, jsonify, request
 from flask_cors import CORS
 from kiteconnect import KiteConnect
 
+import broker
 from backtest_engine import BacktestEngine
 from config_manager import ConfigManager
 from data_fetcher import fetch_history, fetch_latest_quote
@@ -424,28 +425,161 @@ def kite_callback():
         return _fail(str(error), 400)
 
 
-@app.route('/api/place-order', methods=['POST'])
-def place_order():
-    """Place a live F&O order. Requires an authenticated Kite session."""
+@app.route('/api/portfolio', methods=['GET'])
+def portfolio():
+    """Everything the account holds, in one read."""
     try:
-        if kite is None:
-            return jsonify({'error': 'Not authenticated with Zerodha.'}), 401
+        return jsonify(broker.account())
+    except broker.BrokerError as error:
+        return jsonify({'error': str(error), 'connected': False}), 409
+    except Exception as error:
+        return _fail(str(error))
+
+
+@app.route('/api/broker/orders', methods=['GET'])
+def broker_orders():
+    """Today's order book, whoever placed the orders."""
+    try:
+        return jsonify({'orders': broker.order_book()})
+    except broker.BrokerError as error:
+        return jsonify({'error': str(error), 'connected': False}), 409
+    except Exception as error:
+        return _fail(str(error))
+
+
+@app.route('/api/order-margin', methods=['POST'])
+def order_margin():
+    """What this order would block, before anyone commits to it.
+
+    A preflight, so it answers with nothing rather than an error when the check
+    itself fails: being unable to price the margin is not a reason to stop a
+    user who knows their own account.
+    """
+    try:
         body = request.get_json(silent=True) or {}
-        tradingsymbol = body.get('tradingsymbol') or body.get('symbol')
-        exchange = body.get('exchange', 'NFO')
-        order_id = kite.place_order(
-            variety='regular',
-            tradingsymbol=tradingsymbol,
-            exchange=exchange,
-            transaction_type=body.get('transaction_type', 'BUY'),
-            quantity=int(body.get('quantity', 1)),
-            order_type=body.get('order_type', 'MARKET'),
-            product=body.get('product', 'MIS'),
-            price=float(body['price']) if body.get('order_type') == 'LIMIT' else None,
-        )
-        return jsonify({'order_id': order_id, 'tradingsymbol': tradingsymbol, 'exchange': exchange, 'status': 'placed'})
+        return jsonify({'margin': broker.margin_for(
+            tradingsymbol=body.get('tradingsymbol'),
+            exchange=body.get('exchange', 'NFO'),
+            side=(body.get('transaction_type') or 'BUY').upper(),
+            quantity=int(body.get('quantity', 0)),
+            product=(body.get('product') or 'MIS').upper(),
+            order_type=(body.get('order_type') or 'MARKET').upper(),
+            price=body.get('price') or 0,
+            trigger_price=body.get('trigger_price') or 0,
+        )})
+    except broker.BrokerError as error:
+        return jsonify({'error': str(error), 'connected': False}), 409
     except Exception as error:
         return _fail(str(error), 400)
+
+
+def _gate_live_order(body, side, quantity, reducing):
+    """Hold the daily loss cap over a live order, without ever trapping a trader.
+
+    An order that reduces an existing position is always allowed through: a rule
+    meant to stop you opening new trades must never stop you closing an old one.
+
+    For a new long the risk is bounded and known, so it is measured exactly: down
+    to the stop if one was given, and down to zero if one was not, because that
+    is where a bought option can actually go. A new short has no such bound, so
+    the cap cannot size it; it is refused outright once the cap is blown and
+    otherwise passed through with that limitation reported, not hidden.
+    """
+    if reducing:
+        return None
+    state = risk_state()
+    if state['blocked']:
+        raise RiskCapBreached(state['reason'])
+    if side != 'BUY':
+        return 'The daily cap cannot size a short option, whose loss is unbounded. It was not applied.'
+    premium = float(body.get('entry_premium') or body.get('price') or 0)
+    stop = body.get('stop_premium')
+    at_risk = (premium - float(stop)) * quantity if stop else premium * quantity
+    if at_risk > 0:
+        breached = risk_state(at_risk)
+        if breached['blocked']:
+            raise RiskCapBreached(breached['reason'])
+    return None
+
+
+@app.route('/api/place-order', methods=['POST'])
+def place_order():
+    """Send a real order to the exchange.
+
+    Three things happen that the previous version of this route did not do, and
+    each of them was a way to lose money quietly: the daily loss cap is applied,
+    the order status is read back so a rejection is reported as a rejection, and
+    a filled leg can be handed to the position monitor so the exit watch and the
+    kill switch know it exists.
+    """
+    try:
+        body = request.get_json(silent=True) or {}
+        tradingsymbol = body.get('tradingsymbol') or body.get('symbol')
+        side = (body.get('transaction_type') or 'BUY').upper()
+        quantity = int(body.get('quantity', 0))
+        exchange = body.get('exchange', 'NFO')
+
+        reducing = broker.reduces_position(tradingsymbol, side, quantity)
+        note = _gate_live_order(body, side, quantity, reducing)
+
+        order = broker.place(
+            tradingsymbol=tradingsymbol,
+            exchange=exchange,
+            side=side,
+            quantity=quantity,
+            product=(body.get('product') or 'MIS').upper(),
+            order_type=(body.get('order_type') or 'MARKET').upper(),
+            price=body.get('price'),
+            trigger_price=body.get('trigger_price'),
+        )
+        order['reduces_position'] = reducing
+        if note:
+            order['note'] = note
+
+        tracked = _track_if_asked(body, order, side)
+        if tracked:
+            order['tracked'] = tracked
+        return jsonify(order)
+    except RiskCapBreached as error:
+        return jsonify({'error': str(error), 'risk': risk_state()}), 409
+    except broker.BrokerError as error:
+        return jsonify({'error': str(error)}), 400
+    except Exception as error:
+        return _fail(str(error), 400)
+
+
+def _track_if_asked(body, order, side):
+    """Hand a filled long leg to the exit monitor, anchored to the real fill.
+
+    Only when a stop and a target were actually supplied. Inventing them would
+    put numbers the user never chose behind a kill switch that acts on them.
+    """
+    if side != 'BUY' or not order.get('done'):
+        return None
+    if not (body.get('stop_premium') and body.get('target_premium')):
+        return None
+    needed = ('underlying', 'strike', 'option_type', 'expiry', 'lot_size')
+    if any(not body.get(field) for field in needed):
+        return None
+    fill = order.get('average_price') or body.get('entry_premium')
+    if not fill:
+        return None
+    try:
+        return open_position(
+            underlying=body['underlying'],
+            strike=body['strike'],
+            option_type=body['option_type'],
+            expiry=body['expiry'],
+            entry_premium=fill,
+            stop_premium=body['stop_premium'],
+            target_premium=body['target_premium'],
+            lot_size=body['lot_size'],
+            lots=int(body.get('lots', 1)),
+            tradingsymbol=order.get('tradingsymbol'),
+        )
+    except Exception as error:                 # The order is already live; never lose it to this.
+        logging.warning("Order %s placed but not tracked: %s", order.get('order_id'), error)
+        return None
 
 
 # --------------------------------------------------------------------------

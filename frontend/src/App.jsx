@@ -5,6 +5,7 @@ import OptionsScalper from './OptionsScalper';
 import PaperTradingDashboard from './PaperTradingDashboard';
 import BacktestDashboard from './BacktestDashboard';
 import LiveTradingDashboard from './LiveTradingDashboard';
+import Portfolio from './Portfolio';
 import SettingsDashboard from './SettingsDashboard';
 
 const navigation = [
@@ -13,6 +14,7 @@ const navigation = [
   { id: 'paper', label: 'Paper book', icon: '◳' },
   { id: 'backtest', label: 'Backtest', icon: '⎙' },
   { id: 'live', label: 'Live orders', icon: '▲' },
+  { id: 'portfolio', label: 'Portfolio', icon: '◆' },
   { id: 'settings', label: 'Preferences', icon: '⚙' },
 ];
 
@@ -102,6 +104,7 @@ export default function App() {
           {activeTab === 'paper' && <PaperTradingDashboard />}
           {activeTab === 'backtest' && <BacktestDashboard />}
           {activeTab === 'live' && <LiveTradingDashboard />}
+          {activeTab === 'portfolio' && <Portfolio />}
           {activeTab === 'settings' && <SettingsDashboard />}
         </div>
       </div>
