@@ -11,6 +11,10 @@ def yahoo_symbol(symbol):
     normalized = (symbol or "").strip().upper()
     if not normalized:
         raise ValueError("A stock symbol is required.")
+    if normalized == "NIFTY":
+        return "^NSEI"
+    if normalized == "SENSEX":
+        return "^BSESN"
     return normalized if "." in normalized else f"{normalized}.NS"
 
 
@@ -25,30 +29,48 @@ def _kite_client():
     return client
 
 
-@lru_cache(maxsize=1)
-def _nse_instrument_tokens(api_key, access_token):
+def get_market_instruments(exchange):
+    api_key = os.getenv("KITE_API_KEY") or os.getenv("ZERODHA_API_KEY")
+    access_token = os.getenv("KITE_ACCESS_TOKEN") or os.getenv("ZERODHA_ACCESS_TOKEN")
+    if not api_key or not access_token:
+        raise ValueError("Kite API key and access token are required for this market data.")
+    return _cached_instruments(exchange, api_key, access_token)
+
+
+@lru_cache(maxsize=4)
+def _cached_instruments(exchange, api_key, access_token):
     client = KiteConnect(api_key=api_key)
     client.set_access_token(access_token)
+    return client.instruments(exchange)
+
+
+@lru_cache(maxsize=4)
+def _instrument_tokens(exchange, api_key, access_token):
     return {
         instrument["tradingsymbol"]: instrument["instrument_token"]
-        for instrument in client.instruments("NSE")
+        for instrument in _cached_instruments(exchange, api_key, access_token)
     }
 
 
 def _fetch_kite_history(client, symbol, period, interval):
     api_key = os.getenv("KITE_API_KEY") or os.getenv("ZERODHA_API_KEY")
     access_token = os.getenv("KITE_ACCESS_TOKEN") or os.getenv("ZERODHA_ACCESS_TOKEN")
-    tokens = _nse_instrument_tokens(api_key, access_token)
     normalized = (symbol or "").strip().upper().removesuffix(".NS")
+    exchange = "NSE"
+    if normalized == "NIFTY":
+        normalized = "NIFTY 50"
+    elif normalized == "SENSEX":
+        exchange = "BSE"
+    tokens = _instrument_tokens(exchange, api_key, access_token)
     instrument_token = tokens.get(normalized)
     if instrument_token is None:
-        raise ValueError(f"{normalized} is not an NSE tradingsymbol in Kite's instrument list.")
+        raise ValueError(f"{normalized} is not a tradingsymbol in Kite's {exchange} instrument list.")
 
-    intervals = {"1d": "day", "5m": "5minute", "15m": "15minute"}
+    intervals = {"1d": "day", "1m": "minute", "5m": "5minute", "15m": "15minute"}
     kite_interval = intervals.get(interval)
     if kite_interval is None:
         raise ValueError(f"Unsupported data interval: {interval}.")
-    periods = {"3mo": 90, "5d": 5}
+    periods = {"1d": 2, "5d": 5, "1mo": 30, "3mo": 90}
     days = periods.get(period)
     if days is None:
         raise ValueError(f"Unsupported history period: {period}.")
@@ -87,3 +109,48 @@ def fetch_history(symbol, period="3mo", interval="1d"):
         raise ValueError(f"No usable closing prices found for {symbol} ({ticker}).")
     history.attrs["data_source"] = "Yahoo Finance"
     return history
+
+
+def fetch_latest_quote(symbol):
+    """Fetch the latest available quote snapshot for an index or NSE stock."""
+    normalized = (symbol or "").strip().upper()
+    if not normalized:
+        raise ValueError("A symbol is required.")
+
+    exchange, trading_symbol = "NSE", normalized
+    if normalized == "NIFTY":
+        trading_symbol = "NIFTY 50"
+    elif normalized == "SENSEX":
+        exchange = "BSE"
+        trading_symbol = "SENSEX"
+
+    client = _kite_client()
+    if client is not None:
+        key = f"{exchange}:{trading_symbol}"
+        result = client.quote(key).get(key)
+        if not result:
+            raise ValueError(f"Kite returned no latest quote for {trading_symbol}.")
+        ohlc = result.get("ohlc", {})
+        previous_close = float(ohlc.get("close", 0) or 0)
+        price = float(result.get("last_price", 0) or 0)
+        return {
+            "symbol": normalized,
+            "price": round(price, 2),
+            "change": round(float(result.get("net_change", price - previous_close) or 0), 2),
+            "change_percent": round((price / previous_close - 1) * 100, 2) if previous_close else 0,
+            "timestamp": (result.get("timestamp") or result.get("last_trade_time")).isoformat() if (result.get("timestamp") or result.get("last_trade_time")) else None,
+            "data_source": "Kite Connect",
+        }
+
+    history = fetch_history(normalized, period="1d", interval="1m")
+    latest = history.iloc[-1]
+    previous_close = float(latest.get("Open", latest["Close"]))
+    price = float(latest["Close"])
+    return {
+        "symbol": normalized,
+        "price": round(price, 2),
+        "change": round(price - previous_close, 2),
+        "change_percent": round((price / previous_close - 1) * 100, 2) if previous_close else 0,
+        "timestamp": history.index[-1].isoformat(),
+        "data_source": history.attrs.get("data_source", "Yahoo Finance"),
+    }

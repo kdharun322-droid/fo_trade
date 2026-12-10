@@ -1,93 +1,212 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import axios from 'axios';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+import MarketChart from './MarketChart';
 
-export default function Dashboard() {
-  const [symbol, setSymbol] = useState('SBIN');
-  const [signals, setSignals] = useState(null);
-  const [data, setData] = useState([]);
-  const [mode, setMode] = useState('LOCAL');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState('');
+const API = 'http://localhost:5001/api';
+const STOCKS = ['SBIN', 'INFY', 'TCS', 'RELIANCE', 'HDFCBANK', 'LT', 'MARUTI', 'SUNPHARMA', 'WIPRO', 'BAJAJ-AUTO'];
+const CHART_CHOICES = [
+  { symbol: 'NIFTY', label: 'NIFTY 50', group: 'INDEX' },
+  { symbol: 'SENSEX', label: 'SENSEX', group: 'INDEX' },
+  ...STOCKS.map((symbol) => ({ symbol, label: symbol, group: 'STOCKS' })),
+];
 
-  useEffect(() => {
-    fetchSignals();
-  }, [symbol]);
+const currency = (value) => Number(value || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const todayLabel = new Intl.DateTimeFormat('en-IN', { weekday: 'long', day: '2-digit', month: 'long' }).format(new Date()).toUpperCase();
 
-  const fetchSignals = async () => {
-    setLoading(true);
-    setError('');
+function ErrorNote({ children }) {
+  return children ? <div role="alert" className="error-note">{children}</div> : null;
+}
+
+function IndexTile({ item, onClick, active }) {
+  if (item.error) return <button className={`index-tile ${active ? 'index-active' : ''}`} onClick={onClick}><span>{item.name}</span><small>Feed unavailable</small></button>;
+  const positive = item.change_percent >= 0;
+  return <button className={`index-tile ${active ? 'index-active' : ''}`} onClick={onClick}>
+    <span className="index-name">{item.name}</span>
+    <strong>{currency(item.price)}</strong>
+    <span className={positive ? 'positive' : 'negative'}>{positive ? '↗' : '↘'} {positive ? '+' : ''}{item.change_percent}%</span>
+  </button>;
+}
+
+export default function Dashboard({ chartTarget }) {
+  const [selectedStock, setSelectedStock] = useState('SBIN');
+  const [chartSymbol, setChartSymbol] = useState('NIFTY');
+  const [range, setRange] = useState('1D');
+  const [interval, setCandleInterval] = useState('5m');
+  const [chart, setChart] = useState(null);
+  const [quote, setQuote] = useState(null);
+  const [quoteError, setQuoteError] = useState('');
+  const [indices, setIndices] = useState([]);
+  const [signal, setSignal] = useState(null);
+  const [options, setOptions] = useState(null);
+  const [chartLoading, setChartLoading] = useState(true);
+  const [signalLoading, setSignalLoading] = useState(true);
+  const [signalError, setSignalError] = useState('');
+  const [optionsError, setOptionsError] = useState('');
+  const [chartError, setChartError] = useState('');
+
+  const loadMarket = useCallback(async () => {
+    setChartLoading(true);
+    setChartError('');
     try {
-      const response = await axios.post('http://localhost:5001/api/signals', { symbol, price: 100 });
-      setSignals(response.data);
-      setData((previousData) => [...previousData, { time: new Date().toLocaleTimeString(), signal: response.data.signal === 'BUY' ? 1 : -1 }]);
+      const response = await axios.get(`${API}/chart`, { params: { symbol: chartSymbol, range, interval } });
+      setChart(response.data);
     } catch (error) {
-      console.error('Error fetching signals:', error);
-      setSignals(null);
-      setError(error.response?.data?.error || 'Could not fetch market data. Check that the backend is running and try again.');
+      setChart(null);
+      setChartError(error.response?.data?.error || 'Could not load chart data. Check the backend connection.');
     } finally {
-      setLoading(false);
+      setChartLoading(false);
     }
+  }, [chartSymbol, range, interval]);
+
+  const loadSignals = useCallback(async () => {
+    setSignalLoading(true);
+    setSignalError('');
+    setOptionsError('');
+    const [signalResult, optionsResult] = await Promise.allSettled([
+      axios.post(`${API}/signals`, { symbol: selectedStock }),
+      axios.post(`${API}/options-suggestions`, { symbol: selectedStock }),
+    ]);
+    if (signalResult.status === 'fulfilled') setSignal(signalResult.value.data);
+    else {
+      setSignal(null);
+      setSignalError(signalResult.reason.response?.data?.error || 'Could not fetch the stock signal.');
+    }
+    if (optionsResult.status === 'fulfilled') setOptions(optionsResult.value.data);
+    else {
+      setOptions(null);
+      setOptionsError(optionsResult.reason.response?.data?.error || 'Could not load option contracts.');
+    }
+    setSignalLoading(false);
+  }, [selectedStock]);
+
+  const loadQuote = useCallback(async () => {
+    setQuoteError('');
+    try {
+      const response = await axios.get(`${API}/quote`, { params: { symbol: chartSymbol } });
+      setQuote(response.data);
+    } catch (error) {
+      setQuote(null);
+      setQuoteError(error.response?.data?.error || 'Quote request failed.');
+    }
+  }, [chartSymbol]);
+
+  useEffect(() => { loadMarket(); }, [loadMarket]);
+  useEffect(() => { loadSignals(); }, [loadSignals]);
+  useEffect(() => {
+    loadQuote();
+    const timer = window.setInterval(loadQuote, 30000);
+    return () => window.clearInterval(timer);
+  }, [loadQuote]);
+  useEffect(() => {
+    if (chartTarget?.symbol) setChartSymbol(chartTarget.symbol);
+  }, [chartTarget]);
+  useEffect(() => {
+    const loadIndices = () => axios.get(`${API}/indices`).then((response) => setIndices(response.data.indices || [])).catch(() => setIndices([]));
+    loadIndices();
+    const timer = window.setInterval(loadIndices, 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const chooseIndex = (symbol) => setChartSymbol(symbol);
+  const changeRange = (nextRange) => {
+    setRange(nextRange);
+    if (nextRange === '1W') setCandleInterval('15m');
+    else if (nextRange === '1M' || nextRange === '3M') setCandleInterval('1d');
+    else if (interval === '1d') setCandleInterval('5m');
   };
+  const changeInterval = (nextInterval) => {
+    setCandleInterval(nextInterval);
+    setRange('1D');
+  };
+  const selectedChartLabel = CHART_CHOICES.find((item) => item.symbol === chartSymbol)?.label || chartSymbol;
 
   return (
-    <div className="space-y-6">
-      <div className="bg-slate-800 rounded-lg p-6 border border-slate-700">
-        <div className="flex gap-4 mb-6">
-          <select value={symbol} onChange={(e) => setSymbol(e.target.value)} className="bg-slate-700 text-white px-4 py-2 rounded">
-            <option>SBIN</option>
-            <option>INFY</option>
-            <option>TCS</option>
-            <option>RELIANCE</option>
-            <option>HDFC</option>
-          </select>
-          <button onClick={fetchSignals} disabled={loading} className="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2 rounded">
-            {loading ? 'Loading...' : 'Fetch Signal'}
-          </button>
+    <main className="market-dashboard">
+      <div className="market-intro">
+        <div>
+          <div className="eyebrow">{todayLabel} <span className="session-tag">INDIA MARKETS</span></div>
+          <h1>Market room<span className="period-mark">.</span></h1>
+          <p>One clear view of the tape, your watchlist, and what the setup is saying.</p>
         </div>
-
-        {error && <p role="alert" className="mb-4 text-red-300">{error}</p>}
-
-        {signals && (
-          <>
-          <p className="mb-3 text-sm text-gray-400">{signals.symbol} · ₹{signals.price} · {signals.data_source} · Data as of {new Date(signals.as_of).toLocaleString()}</p>
-          <div className="grid grid-cols-4 gap-4">
-            <div className="bg-slate-700 p-4 rounded">
-              <p className="text-gray-400 text-sm">Signal</p>
-              <p className={`text-2xl font-bold ${signals.signal === 'BUY' ? 'text-green-400' : 'text-red-400'}`}>{signals.signal}</p>
-            </div>
-            <div className="bg-slate-700 p-4 rounded">
-              <p className="text-gray-400 text-sm">MACD</p>
-              <p className="text-xl font-bold text-blue-400">{signals.macd}</p>
-            </div>
-            <div className="bg-slate-700 p-4 rounded">
-              <p className="text-gray-400 text-sm">RSI</p>
-              <p className="text-xl font-bold text-purple-400">{signals.rsi}</p>
-            </div>
-            <div className="bg-slate-700 p-4 rounded">
-              <p className="text-gray-400 text-sm">Confidence</p>
-              <p className="text-xl font-bold text-yellow-400">{(signals.confidence * 100).toFixed(0)}%</p>
-            </div>
-          </div>
-          </>
-        )}
+        <button className="refresh-button" onClick={() => { loadMarket(); loadSignals(); loadQuote(); }}><span>↻</span> Refresh market</button>
       </div>
 
-      {data.length > 0 && (
-        <div className="bg-slate-800 rounded-lg p-6 border border-slate-700">
-          <h3 className="text-lg font-bold text-white mb-4">Signal History</h3>
-          <ResponsiveContainer width="100%" height={300}>
-            <LineChart data={data}>
-              <CartesianGrid strokeDasharray="3 3" stroke="#475569" />
-              <XAxis dataKey="time" stroke="#94a3b8" />
-              <YAxis stroke="#94a3b8" />
-              <Tooltip contentStyle={{ backgroundColor: '#1e293b', border: '1px solid #475569' }} />
-              <Legend />
-              <Line type="monotone" dataKey="signal" stroke="#3b82f6" />
-            </LineChart>
-          </ResponsiveContainer>
+      <div className="index-ribbon">
+        {indices.length ? indices.map((item) => <IndexTile key={item.symbol} item={item} active={chartSymbol === item.symbol} onClick={() => chooseIndex(item.symbol)} />) : (
+          <><IndexTile item={{ name: 'NIFTY 50', symbol: 'NIFTY' }} active={chartSymbol === 'NIFTY'} onClick={() => chooseIndex('NIFTY')} /><IndexTile item={{ name: 'SENSEX', symbol: 'SENSEX' }} active={chartSymbol === 'SENSEX'} onClick={() => chooseIndex('SENSEX')} /></>
+        )}
+        <div className="market-open"><span className="live-dot" /> Kite market feed</div>
+      </div>
+
+      <div className="trading-grid">
+        <div className="primary-column">
+          <div className="chart-toolbar">
+            <label htmlFor="chart-symbol">CHARTING</label>
+            <select id="chart-symbol" value={chartSymbol} onChange={(event) => setChartSymbol(event.target.value)}>
+              <optgroup label="Indices"><option value="NIFTY">NIFTY 50</option><option value="SENSEX">SENSEX</option></optgroup>
+              <optgroup label="F&O stocks">{STOCKS.map((symbol) => <option key={symbol} value={symbol}>{symbol}</option>)}</optgroup>
+            </select>
+            <span className="toolbar-spacer" />
+            <span className="chart-instrument">{selectedChartLabel}</span>
+          </div>
+          <ErrorNote>{chartError}</ErrorNote>
+          <MarketChart bars={chart?.bars} loading={chartLoading} symbol={selectedChartLabel} range={range} interval={interval} onRangeChange={changeRange} onIntervalChange={changeInterval} quote={quote} quoteError={quoteError} />
+          {chart && <div className="chart-footnote">Source: {chart.data_source} <span>·</span> Updated {new Date(chart.as_of).toLocaleString()}</div>}
+          <section className="market-card signal-card">
+            <div className="section-heading">
+              <div><div className="eyebrow">TECHNICAL SETUP</div><h2>Stock signal</h2></div>
+              <select aria-label="Select stock for signal" value={selectedStock} onChange={(event) => setSelectedStock(event.target.value)}>
+                {STOCKS.map((symbol) => <option value={symbol} key={symbol}>{symbol}</option>)}
+              </select>
+            </div>
+            <ErrorNote>{signalError}</ErrorNote>
+            {signalLoading ? <div className="inline-loading">Reading price history…</div> : signal && <>
+              <div className="signal-summary">
+                <div><span className="small-label">LAST TRADED</span><strong>₹{currency(signal.price)}</strong><small className={signal.change_percent >= 0 ? 'positive' : 'negative'}>{signal.change_percent >= 0 ? '+' : ''}{signal.change_percent}% session change</small></div>
+                <span className={`signal-pill ${signal.signal.toLowerCase()}`}>{signal.signal}</span>
+                <div className="signal-stat"><span className="small-label">RSI 14</span><strong>{signal.rsi}</strong></div>
+                <div className="signal-stat"><span className="small-label">MACD</span><strong>{signal.macd}</strong></div>
+              </div>
+              <p className="signal-caption">MACD trend and RSI momentum · daily change vs previous close · {signal.data_source} · as of {new Date(signal.as_of).toLocaleString()}</p>
+            </>}
+          </section>
         </div>
-      )}
-    </div>
+
+        <aside className="secondary-column">
+          <section className="watch-card" id="fo-watchlist">
+            <div className="watch-heading"><div><div className="eyebrow">YOUR LIST</div><h2>F&O watchlist</h2></div><span className="watch-count">{STOCKS.length} SCRIPTS</span></div>
+            <div className="watch-list">
+              {STOCKS.map((symbol, index) => <button key={symbol} className={selectedStock === symbol ? 'watch-row watch-selected' : 'watch-row'} onClick={() => { setSelectedStock(symbol); if (index < 4) setChartSymbol(symbol); }}>
+                <span className="watch-symbol">{symbol.slice(0, 2)}</span><span className="watch-name">{symbol}<small>{index % 2 === 0 ? 'NSE · EQ' : 'NSE · F&O'}</small></span><span className="watch-arrow">↗</span>
+              </button>)}
+            </div>
+          </section>
+
+          <section className="options-card" id="option-ideas">
+            <div className="options-heading"><div><div className="eyebrow">DERIVATIVES DESK</div><h2>Option idea</h2></div><span className="options-star">✳</span></div>
+            <div className="option-for">FOR <b>{selectedStock}</b></div>
+            <ErrorNote>{optionsError}</ErrorNote>
+            {options ? <>
+              <div className="option-bias">
+                <span>{options.underlying_signal === 'HOLD' ? 'WAIT FOR SETUP' : `${options.underlying_signal} BIAS`}</span>
+                <small>{options.expiry} expiry · ATM ₹{currency(options.atm_strike)}</small>
+              </div>
+              <div className="option-pair">
+                {['call', 'put'].map((side) => {
+                  const quote = options.options?.[side];
+                  const isSuggested = options.suggested_type === (side === 'call' ? 'CE' : 'PE');
+                  return <div key={side} className={`option-quote ${isSuggested ? 'option-highlight' : ''}`}>
+                    <span className="option-type">{side === 'call' ? 'CALL' : 'PUT'} {isSuggested && <i>IDEA</i>}</span>
+                    {quote ? <><strong>₹{currency(quote.last_price)}</strong><small>{quote.tradingsymbol}</small><small>{quote.lot_size} units / lot</small></> : <small>Unavailable</small>}
+                  </div>;
+                })}
+              </div>
+              <p className="option-note">Technical bias only. Verify liquidity, spread, and risk before placing any trade.</p>
+            </> : !optionsError && <div className="inline-loading">Loading option chain…</div>}
+          </section>
+        </aside>
+      </div>
+      <div className="dashboard-footer"><span>MARKET DATA IS DELAYED / SUBJECT TO EXCHANGE AVAILABILITY</span><span>NO ORDERS ARE PLACED FROM THIS VIEW</span></div>
+    </main>
   );
 }
