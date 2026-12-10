@@ -5,7 +5,7 @@ from datetime import datetime, time
 from data_fetcher import fetch_history
 from options_chain import (
     atm_strike, black_scholes, build_chain, contract_spec,
-    days_to_expiry, strike_step_for,
+    days_to_expiry, live_premium, strike_step_for, tradingsymbol_for,
 )
 
 MARKET_CLOSE = time(15, 30)
@@ -230,7 +230,14 @@ def scalp_signal(underlying, timeframe="1m", expiry=None, stop_pct=25, target_pc
     strike = centre + offset if side == "CE" else centre - offset
     greeks = black_scholes(spot, strike, years, 0.065, iv, side)
 
-    entry = greeks["premium"]
+    # Rank setups on the model, but price them on the market. Everything below
+    # this line is money: the outlay, the stop, the target and the risk all
+    # scale off `entry`, so a modelled premium puts a wrong number on each one.
+    tradingsymbol = tradingsymbol_for(underlying, expiry, strike, side)
+    quoted = live_premium(
+        tradingsymbol, "BFO" if underlying.upper() in {"SENSEX", "BANKEX"} else "NFO")
+    entry = quoted or greeks["premium"]
+    priced_from = "market" if quoted else "model"
     stop = round(entry * (1 - stop_pct / 100), 2)
     target = round(entry * (1 + target_pct / 100), 2)
     delta = abs(greeks["delta"]) or 0.01
@@ -261,6 +268,9 @@ def scalp_signal(underlying, timeframe="1m", expiry=None, stop_pct=25, target_pc
         "strike": strike,
         "moneyness": "ATM" if offset == 0 else "OTM",
         "expiry": expiry,
+        "tradingsymbol": tradingsymbol,
+        "priced_from": priced_from,
+        "model_premium": greeks["premium"],
         "days_to_expiry": dte,
         "spot": spot,
         "score": score,

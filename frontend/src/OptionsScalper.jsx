@@ -14,7 +14,10 @@ function Countdown({ seconds }) {
   return <span className="scalp-countdown" title="Seconds until the next automatic refresh">{seconds}s</span>;
 }
 
-function SignalCard({ signal, lots, onLotsChange, onTake, taking, risk }) {
+function SignalCard({ signal, lots, onLotsChange, onTake, taking, risk, onLive, buying, liveResult }) {
+  const [confirming, setConfirming] = useState(false);
+  const [margin, setMargin] = useState(null);
+
   if (signal.action === 'WAIT') {
     return (
       <section className="market-card scalp-wait">
@@ -118,6 +121,13 @@ function SignalCard({ signal, lots, onLotsChange, onTake, taking, risk }) {
         </ul>
       </div>
 
+      {signal.priced_from === 'model' && (
+        <p className="scalp-model-note">
+          No live quote for this contract, so the premium, stop, target and outlay below are
+          Black-Scholes estimates. Connect Kite to price them off the market.
+        </p>
+      )}
+
       {signal.warnings?.length > 0 && (
         <ul className="scalp-warnings">
           {signal.warnings.map((warning, index) => <li key={index}>{warning}</li>)}
@@ -140,7 +150,58 @@ function SignalCard({ signal, lots, onLotsChange, onTake, taking, risk }) {
         <button className="ticket-button take-button" onClick={onTake} disabled={taking || capped}>
           {taking ? 'Tracking…' : capped ? 'Cap reached' : 'Track this leg'}
         </button>
+        <button
+          className="ticket-button buy-live-button"
+          disabled={buying || capped || !signal.tradingsymbol}
+          onClick={() => {
+            setMargin(null);
+            setConfirming(true);
+            // Asked once, when the confirm opens. The quote behind it is seconds old
+            // either way, and a call on every keystroke would be noise.
+            axios.post(`${API}/order-margin`, {
+              tradingsymbol: signal.tradingsymbol,
+              exchange: signal.underlying === 'SENSEX' || signal.underlying === 'BANKEX' ? 'BFO' : 'NFO',
+              transaction_type: 'BUY',
+              quantity: signal.lot_size * (Number(lots) || 1),
+              product: 'MIS',
+              order_type: 'MARKET',
+            }).then((response) => setMargin(response.data.margin)).catch(() => setMargin(null));
+          }}
+        >
+          {buying ? 'Sending…' : capped ? 'Cap reached' : 'Buy it live'}
+        </button>
       </div>
+
+      {confirming && (
+        <div className="live-confirm quick-buy-confirm">
+          <p>
+            Buy <b>{signal.lot_size * (Number(lots) || 1)}</b> ({lots || 1} lot
+            {Number(lots) === 1 ? '' : 's'}) of <b>{signal.tradingsymbol}</b> at market, MIS,
+            for about <b>{rupees(signal.capital_required * (Number(lots) || 1))}</b>.
+            {margin ? <> Margin blocked: <b>{rupees(margin.total)}</b>.</> : null}
+            {' '}It will be watched from <b>{rupees(signal.stop_premium)}</b> to{' '}
+            <b>{rupees(signal.target_premium)}</b>, risking{' '}
+            <b className="negative">{rupees(atRisk)}</b>. This goes to the exchange immediately.
+          </p>
+          <div className="live-confirm-actions">
+            <button className="live-button" disabled={buying}
+                    onClick={() => { setConfirming(false); onLive(); }}>
+              {buying ? 'Sending…' : 'Confirm and send'}
+            </button>
+            <button className="refresh-button" onClick={() => setConfirming(false)}>Cancel</button>
+          </div>
+        </div>
+      )}
+
+      {liveResult && (
+        <div className={`order-result ${liveResult.done ? 'result-done' : liveResult.dead ? 'result-dead' : ''}`}>
+          <b>{liveResult.status}</b> · order {liveResult.order_id}
+          {liveResult.done && liveResult.average_price
+            ? <> · filled {liveResult.filled_quantity} at {rupees(liveResult.average_price)}</> : null}
+          {liveResult.message ? <><br />{liveResult.message}</> : null}
+          {liveResult.tracked ? <><br />Watched by the position monitor as {liveResult.tracked.id}.</> : null}
+        </div>
+      )}
       {capped ? (
         <p className="cap-blocked-note">
           {risk.blocked
@@ -150,7 +211,9 @@ function SignalCard({ signal, lots, onLotsChange, onTake, taking, risk }) {
         </p>
       ) : (
         <p className="chain-footnote">
-          Tracking only watches the leg against its stop and target. It does not send an order.
+          {signal.tradingsymbol
+            ? 'Track watches the leg and sends nothing. Buy it live routes a real market order to Zerodha.'
+            : 'Track watches the leg and sends nothing. Live buying needs a Kite session, so the contract can be named.'}
         </p>
       )}
     </section>
@@ -169,6 +232,8 @@ export default function OptionsScalper() {
   const [tick, setTick] = useState(10);
   const [lots, setLots] = useState(1);
   const [taking, setTaking] = useState(false);
+  const [buying, setBuying] = useState(false);
+  const [liveResult, setLiveResult] = useState(null);
   const [positionsToken, setPositionsToken] = useState(0);
   const [risk, setRisk] = useState(null);
   const latest = useRef(0);
@@ -248,6 +313,42 @@ export default function OptionsScalper() {
     }
   }, [signal, lots]);
 
+  const buyLive = useCallback(async () => {
+    if (!signal || signal.action === 'WAIT' || !signal.tradingsymbol) return;
+    setBuying(true);
+    setError('');
+    try {
+      const response = await axios.post(`${API}/place-order`, {
+        tradingsymbol: signal.tradingsymbol,
+        exchange: signal.underlying === 'SENSEX' || signal.underlying === 'BANKEX' ? 'BFO' : 'NFO',
+        transaction_type: 'BUY',
+        quantity: signal.lot_size * (Number(lots) || 1),
+        product: 'MIS',
+        order_type: 'MARKET',
+        entry_premium: signal.entry_premium,
+        // Sent so a fill is handed straight to the exit monitor, anchored to the
+        // real fill price rather than to the quote this card was drawn from.
+        underlying: signal.underlying,
+        strike: signal.strike,
+        option_type: signal.option_type,
+        expiry: signal.expiry,
+        lot_size: signal.lot_size,
+        lots: Number(lots) || 1,
+        stop_premium: signal.stop_premium,
+        target_premium: signal.target_premium,
+      });
+      setLiveResult(response.data);
+      setPositionsToken((value) => value + 1);
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'The broker rejected that order.');
+    } finally {
+      setBuying(false);
+    }
+  }, [signal, lots]);
+
+  // A result belongs to the signal it was sent from, not to whatever is on screen next.
+  useEffect(() => { setLiveResult(null); }, [underlying, timeframe]);
+
   useEffect(() => { loadSignal(); }, [loadSignal]);
   useEffect(() => { loadScan(); }, [loadScan]);
 
@@ -323,6 +424,9 @@ export default function OptionsScalper() {
               onTake={takeTrade}
               taking={taking}
               risk={risk}
+              onLive={buyLive}
+              buying={buying}
+              liveResult={liveResult}
             />
           ) : null}
         </div>

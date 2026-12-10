@@ -582,6 +582,24 @@ def place_order():
         return _fail(str(error), 400)
 
 
+def _scaled_exits(body, fill):
+    """Move the stop and target with the fill, keeping the distances the user chose.
+
+    A ticket is drawn from a quote and filled at whatever the market gives a
+    moment later. Carrying the original levels across unchanged is how a stop
+    ends up above the entry: quote 193.70 with a 25% stop is 145.27, and that
+    is a profit target, not a stop, on a fill of 137.30. The percentages were
+    the intent, so those are what is preserved.
+    """
+    quote = float(body.get('entry_premium') or 0)
+    stop = float(body['stop_premium'])
+    target = float(body['target_premium'])
+    if quote <= 0 or fill <= 0:
+        return stop, target
+    scale = float(fill) / quote
+    return round(stop * scale, 2), round(target * scale, 2)
+
+
 def _track_if_asked(body, order, side):
     """Hand a filled long leg to the exit monitor, anchored to the real fill.
 
@@ -598,6 +616,7 @@ def _track_if_asked(body, order, side):
     fill = order.get('average_price') or body.get('entry_premium')
     if not fill:
         return None
+    stop, target = _scaled_exits(body, fill)
     try:
         return open_position(
             underlying=body['underlying'],
@@ -605,8 +624,8 @@ def _track_if_asked(body, order, side):
             option_type=body['option_type'],
             expiry=body['expiry'],
             entry_premium=fill,
-            stop_premium=body['stop_premium'],
-            target_premium=body['target_premium'],
+            stop_premium=stop,
+            target_premium=target,
             lot_size=body['lot_size'],
             lots=int(body.get('lots', 1)),
             tradingsymbol=order.get('tradingsymbol'),

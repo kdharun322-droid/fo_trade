@@ -110,6 +110,49 @@ def _kite_contracts(underlying):
     return contracts
 
 
+def tradingsymbol_for(underlying, expiry, strike, option_type):
+    """The exchange's own name for one contract, looked up rather than built.
+
+    Returns None instead of raising when there is no broker session or no such
+    contract, because every caller of this wants a name to route an order with
+    and would rather be told it has none than be handed a guess. The naming has
+    changed before, and a guessed symbol fails by quietly returning no quote.
+    """
+    try:
+        contracts = _kite_contracts(underlying.upper())
+    except Exception:
+        return None
+    for row in contracts:
+        if (str(row.get("expiry")) == str(expiry)
+                and row.get("instrument_type") == option_type
+                and float(row.get("strike") or 0) == float(strike)):
+            return row["tradingsymbol"]
+    return None
+
+
+def live_premium(tradingsymbol, exchange="NFO"):
+    """What this contract is actually trading at, or None without a session.
+
+    The scalper prices a leg with Black-Scholes at a fixed volatility, which is
+    fine for ranking setups and wrong for spending money: on a quiet evening
+    that model sat 41% above the real quote. Anything that leads to an order
+    should be anchored here instead, and fall back to the model only when there
+    is nothing live to anchor to.
+    """
+    from data_fetcher import _kite_client
+
+    client = _kite_client()
+    if client is None or not tradingsymbol:
+        return None
+    try:
+        key = f"{exchange}:{tradingsymbol}"
+        quote = (client.quote([key]) or {}).get(key)
+    except Exception:
+        return None
+    price = (quote or {}).get("last_price")
+    return round(float(price), 2) if price else None
+
+
 def contract_spec(underlying):
     """Lot size, strike step and expiry list, preferring the live instrument master."""
     underlying = (underlying or "").strip().upper()
