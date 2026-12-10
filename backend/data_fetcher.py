@@ -1,6 +1,7 @@
 from datetime import datetime, timedelta
 from functools import lru_cache
 import os
+import re
 
 import pandas as pd
 import yfinance as yf
@@ -92,6 +93,41 @@ def _instrument_tokens(exchange, api_key, access_token):
     }
 
 
+# Kite serves only so many days of history per request, and the limit depends
+# on the candle size. Asking for more is a 400, not a truncated answer, so a
+# long range has to be walked in windows.
+KITE_MAX_DAYS = {"minute": 60, "5minute": 100, "15minute": 200, "day": 2000}
+
+PERIOD_UNITS = {"d": 1, "wk": 7, "mo": 30, "y": 365}
+
+
+def _period_days(period):
+    """Turn a Yahoo-style period such as 60d, 3mo or 2y into a number of days.
+
+    Parsed rather than looked up in a table. The table only held four strings,
+    so every research tool in this repo worked on Yahoo data and then failed
+    the moment a Kite token existed and the Kite path was taken instead.
+    """
+    text = str(period or "").strip().lower()
+    match = re.fullmatch(r"(\d+)(d|wk|mo|y)", text)
+    if not match:
+        raise ValueError(
+            f"Unsupported history period: {period}. Use a number followed by d, wk, mo or y.")
+    return int(match.group(1)) * PERIOD_UNITS[match.group(2)]
+
+
+def _windows(start, end, span_days):
+    """Split a range into consecutive windows no longer than the API allows."""
+    out = []
+    cursor = start
+    step = timedelta(days=span_days)
+    while cursor < end:
+        stop = min(cursor + step, end)
+        out.append((cursor, stop))
+        cursor = stop
+    return out or [(start, end)]
+
+
 def _fetch_kite_history(client, symbol, period, interval):
     api_key = credential("KITE_API_KEY", "ZERODHA_API_KEY")
     access_token = credential("KITE_ACCESS_TOKEN", "ZERODHA_ACCESS_TOKEN")
@@ -105,14 +141,14 @@ def _fetch_kite_history(client, symbol, period, interval):
     kite_interval = intervals.get(interval)
     if kite_interval is None:
         raise ValueError(f"Unsupported data interval: {interval}.")
-    periods = {"1d": 2, "5d": 5, "1mo": 30, "3mo": 90}
-    days = periods.get(period)
-    if days is None:
-        raise ValueError(f"Unsupported history period: {period}.")
+    days = _period_days(period)
 
     end = datetime.now()
     start = end - timedelta(days=days)
-    records = client.historical_data(instrument_token, start, end, kite_interval)
+    records = []
+    for window_start, window_end in _windows(start, end, KITE_MAX_DAYS[kite_interval]):
+        records.extend(client.historical_data(
+            instrument_token, window_start, window_end, kite_interval) or [])
     if not records:
         raise ValueError(f"Kite returned no market data for {normalized}.")
 

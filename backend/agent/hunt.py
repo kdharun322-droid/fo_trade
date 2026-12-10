@@ -39,9 +39,10 @@ def _row(label, minutes, found, hurdle):
             f"{found['hit_rate']:>6} {found['p_value']:>8} {hurdle:>7}  {flag}")
 
 
-def run(symbol="NIFTY", period="60d", interval="5m", bar_minutes=5, permutations=1500):
+def run(symbol="NIFTY", period="60d", interval="5m", bar_minutes=5, permutations=1500,
+        holdout_sessions=HOLDOUT_SESSIONS):
     bars = load_bars(symbol, period, interval)
-    discovery, holdout = _split(bars)
+    discovery, holdout = _split(bars, holdout_sessions)
     spot = bars[-1]["close"]
 
     print(f"{symbol} {interval}: {len(bars)} bars, "
@@ -98,8 +99,9 @@ def run(symbol="NIFTY", period="60d", interval="5m", bar_minutes=5, permutations
             print(f"   {label} at {minutes}m: "
                   f"{discovered['mean_points']} pts in discovery, "
                   f"{found['mean_points']} pts in holdout")
-        print("\nWorth a proper backtest next. A holdout of "
-              f"{HOLDOUT_SESSIONS} sessions is thin, so treat this as a lead, not a result.")
+        held = len({bar["ts"].date() for bar in holdout})
+        print(f"\nWorth a proper backtest next. A holdout of {held} sessions is still "
+              "a small sample, so treat this as a lead, not a result.")
     else:
         print("\nNone survived the holdout. What looked like edge in discovery was")
         print("the search finding shapes in noise, which is exactly what the split is for.")
@@ -108,4 +110,5 @@ def run(symbol="NIFTY", period="60d", interval="5m", bar_minutes=5, permutations
 if __name__ == "__main__":
     arguments = sys.argv[1:]
     run(period=arguments[0] if arguments else "60d",
-        interval=arguments[1] if len(arguments) > 1 else "5m")
+        interval=arguments[1] if len(arguments) > 1 else "5m",
+        holdout_sessions=int(arguments[2]) if len(arguments) > 2 else HOLDOUT_SESSIONS)
