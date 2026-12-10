@@ -36,9 +36,31 @@ def broker_symbol(symbol):
     return "NSE", normalized
 
 
+PLACEHOLDER_PREFIXES = ("your_", "<", "changeme", "xxx")
+
+
+def credential(*names):
+    """The first real value among these environment variables, else None.
+
+    A freshly copied .env carries values like `your_access_token_here`, and a
+    non-empty string is enough to make every caller believe a broker session
+    exists. The UI then reports the broker as connected, the recorder hammers a
+    dead endpoint once a minute, and the kill switch offers to send live exit
+    orders. A placeholder has to count as absent, not as a credential.
+    """
+    import os as _os
+
+    for name in names:
+        value = (_os.getenv(name) or "").strip()
+        if not value or value.lower().startswith(PLACEHOLDER_PREFIXES):
+            continue
+        return value
+    return None
+
+
 def _kite_client():
-    api_key = os.getenv("KITE_API_KEY") or os.getenv("ZERODHA_API_KEY")
-    access_token = os.getenv("KITE_ACCESS_TOKEN") or os.getenv("ZERODHA_ACCESS_TOKEN")
+    api_key = credential("KITE_API_KEY", "ZERODHA_API_KEY")
+    access_token = credential("KITE_ACCESS_TOKEN", "ZERODHA_ACCESS_TOKEN")
     if not api_key or not access_token:
         return None
 
@@ -48,8 +70,8 @@ def _kite_client():
 
 
 def get_market_instruments(exchange):
-    api_key = os.getenv("KITE_API_KEY") or os.getenv("ZERODHA_API_KEY")
-    access_token = os.getenv("KITE_ACCESS_TOKEN") or os.getenv("ZERODHA_ACCESS_TOKEN")
+    api_key = credential("KITE_API_KEY", "ZERODHA_API_KEY")
+    access_token = credential("KITE_ACCESS_TOKEN", "ZERODHA_ACCESS_TOKEN")
     if not api_key or not access_token:
         raise ValueError("Kite API key and access token are required for this market data.")
     return _cached_instruments(exchange, api_key, access_token)
@@ -71,8 +93,8 @@ def _instrument_tokens(exchange, api_key, access_token):
 
 
 def _fetch_kite_history(client, symbol, period, interval):
-    api_key = os.getenv("KITE_API_KEY") or os.getenv("ZERODHA_API_KEY")
-    access_token = os.getenv("KITE_ACCESS_TOKEN") or os.getenv("ZERODHA_ACCESS_TOKEN")
+    api_key = credential("KITE_API_KEY", "ZERODHA_API_KEY")
+    access_token = credential("KITE_ACCESS_TOKEN", "ZERODHA_ACCESS_TOKEN")
     exchange, normalized = broker_symbol(symbol)
     tokens = _instrument_tokens(exchange, api_key, access_token)
     instrument_token = tokens.get(normalized)

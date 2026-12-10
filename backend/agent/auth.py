@@ -37,9 +37,11 @@ PAGE = b"""<html><body style="font-family:-apple-system;padding:60px;text-align:
 
 
 def _credentials():
-    key = os.getenv("ZERODHA_API_KEY") or os.getenv("KITE_API_KEY")
-    secret = os.getenv("ZERODHA_API_SECRET") or os.getenv("KITE_API_SECRET")
-    return key, secret
+    """Key and secret, with placeholder values treated as absent."""
+    from data_fetcher import credential
+
+    return (credential("ZERODHA_API_KEY", "KITE_API_KEY"),
+            credential("ZERODHA_API_SECRET", "KITE_API_SECRET"))
 
 
 def write_token(token, env_file=None):
@@ -182,8 +184,10 @@ def restart_recorder():
 
 def check():
     """Whether the stored token still works. Exit code 0 if it does."""
+    from data_fetcher import credential
+
     key, _ = _credentials()
-    token = os.getenv(TOKEN_KEY) or os.getenv("KITE_ACCESS_TOKEN")
+    token = credential(TOKEN_KEY, "KITE_ACCESS_TOKEN")
     if not key or not token:
         print("No credentials stored.")
         return False

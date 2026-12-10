@@ -45,7 +45,7 @@ def health():
         'status': 'healthy',
         'mode': config.current_mode,
         'minutes_to_close': minutes_to_close(),
-        'broker_connected': bool(os.getenv('ZERODHA_ACCESS_TOKEN') or os.getenv('KITE_ACCESS_TOKEN')),
+        'broker_connected': broker_live(),
     })
 
 

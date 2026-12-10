@@ -44,17 +44,25 @@ def check(symbol="NIFTY"):
     with no usable token collects bars happily and quietly skips the two streams
     that are actually hard to get back.
     """
-    import os
+    from data_fetcher import credential
 
     from . import ENV_FILE
 
     print(f"env file   {ENV_FILE}  {'found' if ENV_FILE.exists() else 'MISSING'}")
-    key = os.getenv("ZERODHA_API_KEY") or os.getenv("KITE_API_KEY")
-    token = os.getenv("ZERODHA_ACCESS_TOKEN") or os.getenv("KITE_ACCESS_TOKEN")
-    print(f"api key    {'set' if key else 'NOT SET'}")
-    print(f"token      {'set' if token else 'NOT SET'}")
+    key = credential("ZERODHA_API_KEY", "KITE_API_KEY")
+    secret = credential("ZERODHA_API_SECRET", "KITE_API_SECRET")
+    token = credential("ZERODHA_ACCESS_TOKEN", "KITE_ACCESS_TOKEN")
+    print(f"api key    {'set' if key else 'not set (or still a placeholder)'}")
+    print(f"secret     {'set' if secret else 'not set (or still a placeholder)'}")
+    print(f"token      {'set' if token else 'not set (or still a placeholder)'}")
+    if key and secret and not token:
+        print("\nKey and secret are in, so the only thing missing is today's token.")
+        print("Get one with:  python -m agent.auth refresh")
+        print("Bars are still being recorded; the chain and book are not.")
+        return False
     if not (key and token):
-        print("\nAdd both to backend/.env, then run this again.")
+        print("\nAdd ZERODHA_API_KEY and ZERODHA_API_SECRET to backend/.env,")
+        print("then run:  python -m agent.auth refresh")
         print("Bars are still being recorded; the chain and book are not.")
         return False
 

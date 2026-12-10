@@ -399,9 +399,16 @@ def close_position(position_id, exit_premium=None):
 
 
 def broker_live():
-    """Whether a Kite session exists, without building a client to find out."""
-    return bool((os.getenv("KITE_API_KEY") or os.getenv("ZERODHA_API_KEY"))
-                and (os.getenv("KITE_ACCESS_TOKEN") or os.getenv("ZERODHA_ACCESS_TOKEN")))
+    """Whether a Kite session exists, without building a client to find out.
+
+    Placeholder values from a freshly copied .env do not count: reporting a
+    broker as connected when it is not is how the kill switch ends up offering
+    to send orders that cannot go anywhere.
+    """
+    from data_fetcher import credential
+
+    return bool(credential("KITE_API_KEY", "ZERODHA_API_KEY")
+                and credential("KITE_ACCESS_TOKEN", "ZERODHA_ACCESS_TOKEN"))
 
 
 def _exit_order(position, product="MIS"):
