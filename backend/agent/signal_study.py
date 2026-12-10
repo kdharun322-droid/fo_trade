@@ -177,3 +177,61 @@ def cost_hurdle(spot, hold_minutes, days_to_expiry=3, iv=0.18, lot_size=75, lots
         "hold_minutes": hold_minutes,
         "days_to_expiry": days_to_expiry,
     }
+
+
+def hurdle_by_instrument(spot, hold_minutes, lot_size=75, rates=None):
+    """What each way of expressing a view costs, in index points.
+
+    Any signal has to be bigger than one of these numbers to be worth acting on,
+    so this is really a specification for the search: it says how much edge is
+    worth looking for before the looking starts.
+
+    Delta is the lever people miss. The charges and the decay are paid in
+    premium, but the payoff arrives in index points multiplied by delta, so a
+    deep in-the-money option with delta 0.8 needs a far smaller move than an
+    at-the-money one with delta 0.5 paying the same rupees.
+    """
+    from options_chain import black_scholes
+
+    from .costs import round_trip
+    from .pricing import SESSION_MINUTES
+
+    def option(days, offset, spread_percent, label):
+        strike = round((spot - offset) / 50) * 50
+        entry_years = (days + 1.0) / 365
+        exit_years = max(entry_years - (hold_minutes / SESSION_MINUTES) / 365, 1e-6)
+        at_entry = black_scholes(spot, strike, entry_years, 0.065, 0.18, "CE")
+        at_exit = black_scholes(spot, strike, exit_years, 0.065, 0.18, "CE")
+        premium = at_entry["premium"]
+        delta = max(abs(at_entry["delta"]), 0.01)
+        theta = max(premium - at_exit["premium"], 0)
+        spread = premium * spread_percent / 100
+        charges = round_trip(premium, premium, lot_size, rates)["total"] / lot_size
+        return {"instrument": label, "delta": round(delta, 3), "premium": round(premium, 1),
+                "theta": round(theta, 2), "spread": round(spread, 2),
+                "charges": round(charges, 2),
+                "points_needed": round((theta + spread + charges) / delta, 1)}
+
+    def future(stt_percent, spread_points, label):
+        notional = spot * lot_size
+        brokerage = 2 * min(20.0, notional * 0.0003)
+        stt = notional * stt_percent / 100
+        exchange = 2 * notional * 0.0000173
+        stamp = notional * 0.00002
+        gst = (brokerage + exchange) * 0.18
+        rupees = brokerage + stt + exchange + stamp + gst + spread_points * lot_size
+        return {"instrument": label, "delta": 1.0, "premium": None, "theta": 0.0,
+                "spread": round(spread_points, 2),
+                "charges": round((rupees - spread_points * lot_size) / lot_size, 2),
+                "points_needed": round(rupees / lot_size, 1)}
+
+    return [
+        option(3, 0, 2.0, "weekly ATM, 2% spread"),
+        option(3, 0, 0.8, "weekly ATM, 0.8% spread"),
+        option(3, 300, 0.8, "weekly 300 ITM, 0.8%"),
+        option(3, 600, 0.8, "weekly 600 ITM, 0.8%"),
+        option(25, 0, 0.8, "monthly ATM, 0.8%"),
+        option(25, 600, 0.8, "monthly 600 ITM, 0.8%"),
+        future(0.05, 0.5, "future, STT 0.05%"),
+        future(0.02, 0.5, "future, STT 0.02%"),
+    ]
