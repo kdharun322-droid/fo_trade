@@ -142,6 +142,7 @@ def positions():
     net = [_position(row) for row in raw.get("net") or []]
     open_legs = [row for row in net if row["quantity"]]
     closed = [row for row in net if not row["quantity"]]
+    _attach_lot_sizes(open_legs)
     return {
         "open": sorted(open_legs, key=lambda item: -abs(item["pnl"])),
         "closed": sorted(closed, key=lambda item: -abs(item["pnl"])),
@@ -153,6 +154,25 @@ def positions():
             "open_legs": len(open_legs),
         },
     }
+
+
+def _attach_lot_sizes(rows):
+    """Tell each open leg its lot, so a partial exit can be offered in lots.
+
+    One lookup per exchange rather than per leg, and a failure leaves the lot
+    unknown instead of failing the whole read: this is a convenience for the
+    quantity box, not something the account depends on.
+    """
+    maps = {}
+    for row in rows:
+        exchange = row.get("exchange") or "NFO"
+        if exchange not in maps:
+            try:
+                maps[exchange] = _lot_sizes(exchange)
+            except Exception as error:
+                logging.warning("No lot sizes for %s: %s", exchange, error)
+                maps[exchange] = {}
+        row["lot_size"] = maps[exchange].get(row["tradingsymbol"])
 
 
 def _order(row):
@@ -324,3 +344,96 @@ def place(tradingsymbol, exchange, side, quantity, product="MIS", order_type="MA
                 "quantity": quantity, "transaction_type": side, "live": True,
                 "done": False, "dead": False}
     return final
+
+
+# --------------------------------------------------------------------------
+# Acting on a position that already exists
+# --------------------------------------------------------------------------
+
+def _lot_sizes(exchange):
+    """tradingsymbol -> lot size for one exchange, off the cached instrument master."""
+    from data_fetcher import get_market_instruments
+    return {row["tradingsymbol"]: int(row.get("lot_size") or 1)
+            for row in get_market_instruments(exchange)}
+
+
+def lot_size(tradingsymbol, exchange):
+    """The exchange's lot for this contract, or None when it cannot be looked up.
+
+    Only ever used to help someone pick a sensible quantity, so a failure here
+    must not stop them trading: the exchange is the one that enforces this.
+    """
+    try:
+        return _lot_sizes(exchange).get(tradingsymbol)
+    except Exception as error:
+        logging.warning("No lot size for %s on %s: %s", tradingsymbol, exchange, error)
+        return None
+
+
+def square_off(tradingsymbol, quantity=None, order_type="MARKET", price=None):
+    """Close some or all of a position the account already holds.
+
+    The side is never passed in. It is read from the position itself, because
+    the one mistake worth engineering out here is sending a closing order in
+    the direction that doubles the position instead. For the same reason the
+    quantity is capped at what is actually held: squaring off cannot, by
+    construction, open a position on the other side.
+    """
+    held = net_quantity(tradingsymbol)
+    if not held:
+        raise BrokerError(f"No open position in {tradingsymbol} to close.")
+
+    side = "SELL" if held > 0 else "BUY"
+    outstanding = abs(held)
+    quantity = outstanding if quantity in (None, "", 0) else int(quantity)
+    if quantity <= 0:
+        raise BrokerError("Quantity must be more than zero.")
+    if quantity > outstanding:
+        raise BrokerError(
+            f"Only {outstanding} of {tradingsymbol} is held, so {quantity} cannot be closed.")
+
+    row = next((item for item in positions()["open"]
+                if item["tradingsymbol"] == tradingsymbol), None)
+    order = place(
+        tradingsymbol=tradingsymbol,
+        exchange=(row or {}).get("exchange") or "NFO",
+        side=side,
+        quantity=quantity,
+        product=(row or {}).get("product") or "MIS",
+        order_type=order_type,
+        price=price,
+    )
+    order["closing"] = True
+    order["was_holding"] = held
+    order["partial"] = quantity < outstanding
+    return order
+
+
+def square_off_all(order_type="MARKET"):
+    """Get out of every open position at once.
+
+    Each leg is attempted on its own and a failure on one is recorded rather
+    than raised, because the alternative is a half-closed book and no account
+    of which half. Positions are read once up front: reading them again after
+    each fill would race the exchange's own update.
+    """
+    open_legs = positions()["open"]
+    if not open_legs:
+        return {"closed": [], "failed": [], "attempted": 0,
+                "summary": "There was nothing open to close."}
+
+    closed, failed = [], []
+    for leg in open_legs:
+        try:
+            order = square_off(leg["tradingsymbol"], order_type=order_type)
+            closed.append({**order, "pnl": leg["pnl"]})
+        except Exception as error:
+            failed.append({"tradingsymbol": leg["tradingsymbol"], "error": str(error)})
+
+    rejected = [order for order in closed if order.get("dead")]
+    summary = f"Sent {len(closed)} closing order(s) across {len(open_legs)} position(s)."
+    if rejected:
+        summary += f" {len(rejected)} was rejected by the exchange."
+    if failed:
+        summary += f" {len(failed)} could not be sent at all."
+    return {"closed": closed, "failed": failed, "attempted": len(open_legs), "summary": summary}

@@ -508,3 +508,19 @@ button { color: inherit; }
 .order-result.result-done { border-color: #a9d4c1; background: #eff8f3; }
 .order-result.result-dead { border-color: #e4b6ab; background: #fdf1ec; color: #9e3028; }
 .order-result b { font-family: 'Space Grotesk', sans-serif; }
+
+/* --- Acting on a position from the portfolio ----------------------------- */
+.row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.row-action { padding: 4px 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--paper); color: var(--ink); cursor: pointer; font: 600 9px 'DM Mono', monospace; letter-spacing: .08em; transition: background .15s, border-color .15s; }
+.row-action:hover { border-color: var(--ink); background: var(--surface); }
+.row-exit:hover { border-color: var(--tomato); color: var(--tomato); }
+.row-ticket td { padding: 0; background: var(--paper); }
+.row-ticket-body { padding: 14px 13px; border-left: 2px solid var(--tomato); text-align: left; }
+.row-ticket-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px; font: 600 13px 'Space Grotesk', sans-serif; }
+.row-ticket-head .chain-dim { font: 10px 'DM Mono', monospace; letter-spacing: .06em; }
+.row-ticket-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 11px; margin-top: 12px; }
+.row-ticket-grid label, .quick-quantities { display: grid; gap: 5px; align-content: start; }
+.row-ticket-grid input { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); color: var(--ink); font: 12px 'DM Mono', monospace; }
+.row-ticket-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 13px; }
+.square-all { display: flex; justify-content: flex-end; margin-top: 15px; padding-top: 13px; border-top: 1px solid var(--line); }
+.square-all .kill-confirm { width: 100%; }

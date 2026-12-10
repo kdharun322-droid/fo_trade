@@ -436,6 +436,40 @@ def portfolio():
         return _fail(str(error))
 
 
+@app.route('/api/portfolio/square-off', methods=['POST'])
+def portfolio_square_off():
+    """Close some or all of one position held at the broker.
+
+    Distinct from /api/positions/flatten, which acts on the legs this app
+    opened and knows the stop and target for. This acts on whatever Zerodha
+    says the account is holding, however it got there.
+    """
+    try:
+        body = request.get_json(silent=True) or {}
+        return jsonify(broker.square_off(
+            tradingsymbol=body.get('tradingsymbol'),
+            quantity=body.get('quantity'),
+            order_type=(body.get('order_type') or 'MARKET').upper(),
+            price=body.get('price'),
+        ))
+    except broker.BrokerError as error:
+        return jsonify({'error': str(error)}), 400
+    except Exception as error:
+        return _fail(str(error), 400)
+
+
+@app.route('/api/portfolio/square-off-all', methods=['POST'])
+def portfolio_square_off_all():
+    """Get out of every open position the broker is carrying."""
+    try:
+        return jsonify(broker.square_off_all(
+            order_type=((request.get_json(silent=True) or {}).get('order_type') or 'MARKET').upper()))
+    except broker.BrokerError as error:
+        return jsonify({'error': str(error)}), 409
+    except Exception as error:
+        return _fail(str(error), 400)
+
+
 @app.route('/api/broker/orders', methods=['GET'])
 def broker_orders():
     """Today's order book, whoever placed the orders."""
