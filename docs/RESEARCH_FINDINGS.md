@@ -13,7 +13,7 @@ Re-run any of it with:
 
 ## The headline
 
-**Nineteen candidate signals have been tested. None has cleared its costs.**
+**Twenty-five candidate signals have been tested. None has cleared its costs.**
 
 The reason is not brokerage and not the spread. It is theta. A weekly
 at-the-money option held for sixty minutes loses about **8 index points** of
@@ -26,7 +26,57 @@ time value *with a zero spread and zero charges*:
 | 0.5% | 12.12 pts | 4.28 | 1.06 | 1.13 |
 | 0.0% | 10.13 pts | 4.28 | 0.00 | 1.13 |
 
-No signal tested has produced an edge above 8 points. The best was 7.92.
+No signal tested has produced an edge above 8 points. The best was 7.93.
+
+## Run of 2026-12-11 — MACD, 25 candidates, NIFTY 5m
+
+Added after noticing MACD while trading NIFTY options. It was already in the
+project, on the Dashboard tab: 12/26/9 on *daily* bars, read as a state
+(`macd > signal`) rather than a crossing, and never cost-tested. Six rules
+were built to cover what the textbooks claim for it and put through the same
+protocol as everything else.
+
+246 sessions: 196 discovery (2025-12-11 to 2026-09-25), 50 holdout
+(2026-09-28 to 2026-12-09). 50 tests, so chance alone was expected to deliver
+about 2.5 false positives at the 5% level.
+
+**Survived discovery: 0.** No holdout test was warranted.
+
+| MACD candidate | hold | events | edge pts | hit % | p | hurdle |
+|---|---|---|---|---|---|---|
+| macd zero line | 60m | 317 | 3.95 | 54.9 | 0.098 | 18.25 |
+| macd zero line | 30m | 355 | 2.71 | 52.7 | 0.099 | 14.16 |
+| macd divergence | 60m | 451 | 2.54 | 49.4 | 0.169 | 18.25 |
+| macd divergence | 30m | 498 | 0.75 | 51.4 | 0.324 | 14.16 |
+| macd histogram turn | 30m | 1279 | -0.22 | 50.3 | 0.565 | 14.16 |
+| macd cross 12/26/9 | 30m | 874 | -0.39 | 47.3 | 0.623 | 14.16 |
+| macd cross 5/13/5 | 30m | 1966 | -0.41 | 49.2 | 0.692 | 14.16 |
+| macd cross 5/13/5 | 60m | 1779 | -0.59 | 47.9 | 0.706 | 18.25 |
+| macd cross + zero filter | 30m | 305 | -0.68 | 48.9 | 0.625 | 14.16 |
+| macd cross 12/26/9 | 60m | 785 | -1.46 | 47.6 | 0.764 | 18.25 |
+| macd cross + zero filter | 60m | 272 | -1.89 | 49.3 | 0.714 | 18.25 |
+| macd histogram turn | 60m | 1151 | -1.99 | 48.5 | 0.894 | 18.25 |
+
+Three things are worth keeping from this.
+
+**The crossover — the signal most people actually trade — was the worst of
+the six.** Negative edge at both horizons, and a hit rate below 50% on 874
+and 785 events. Not merely too small to pay for itself: pointing the wrong
+way, on enough events that it is unlikely to be noise.
+
+**The textbook trend filter made it worse, not better.** Taking the crossing
+only on the agreeing side of zero is the standard fix for whipsaws. It cut
+874 events to 305 and moved the 60m edge from -1.46 to -1.89. The whipsaws it
+removes are not where the losses were.
+
+**The zero-line cross was the only MACD rule with a positive edge**, 3.95
+points at 60m on 317 events, p = 0.098. That is the slowest of the six and
+the least like a scalping signal. It does not reach the 5% line, let alone
+survive 50 tests, and 3.95 points does not cover theta's 8 on its own.
+
+MACD is lagging by construction — two EMAs and an EMA of their difference.
+On a 5-minute chart its signal line alone is 45 minutes of smoothing, which
+is most of the holding period the costs allow.
 
 ## Run of 2026-12-10 — 19 candidates, NIFTY 5m
 

@@ -315,6 +315,149 @@ def time_of_day(bars, minute_offset=60, bar_minutes=5, direction=1):
     return [(day[position], direction) for day in _by_day(bars) if len(day) > position + 6]
 
 
+def _ema_series(values, span):
+    """The EMA at every point, seeded on the first value like a charting package."""
+    if not values:
+        return []
+    weight = 2 / (span + 1)
+    series = [values[0]]
+    for value in values[1:]:
+        series.append(value * weight + series[-1] * (1 - weight))
+    return series
+
+
+def _macd_series(bars, fast=12, slow=26, signal=9):
+    """MACD line, signal line and histogram, computed straight through.
+
+    Not reset per session, unlike supertrend above. The difference is deliberate:
+    a gap flips a ratcheted band once, cleanly, and that flip has already
+    happened by the time anyone can act on it, so resetting costs nothing. A
+    26-period EMA reset at every open is blind until 09:15 plus two hours, which
+    is most of the move. So the EMAs run continuously, as they do on the chart a
+    trader is actually looking at, and the callers below drop any event landing
+    on a session's first bar — the one place a gap can manufacture a crossing.
+    """
+    closes = [bar["close"] for bar in bars]
+    fast_line = _ema_series(closes, fast)
+    slow_line = _ema_series(closes, slow)
+    line = [f - s for f, s in zip(fast_line, slow_line)]
+    signal_line = _ema_series(line, signal)
+    histogram = [l - s for l, s in zip(line, signal_line)]
+    return line, signal_line, histogram
+
+
+def _session_opens(bars):
+    return {day[0] for day in _by_day(bars)}
+
+
+def macd_cross(bars, fast=12, slow=26, signal=9, zero_filter=False, fade=False):
+    """The signal-line crossover: MACD crossing its own 9-period EMA.
+
+    The textbook entry, and the one most often quoted. Fires on the crossing
+    rather than the state, because "MACD is above its signal" stays true for
+    hours and an agent acting on the state pays brokerage for every bar of it.
+
+    With zero_filter the crossing only counts on the side of zero that agrees
+    with it — a bullish cross above the zero line, a bearish one below. That is
+    the trend filter the textbooks bolt on to cut whipsaws.
+    """
+    line, signal_line, _ = _macd_series(bars, fast, slow, signal)
+    opens = _session_opens(bars)
+    warmup = slow + signal
+    events = []
+    for index in range(max(warmup, 1), len(bars)):
+        if index in opens:
+            continue
+        before = line[index - 1] - signal_line[index - 1]
+        now = line[index] - signal_line[index]
+        direction = 1 if before <= 0 < now else -1 if before >= 0 > now else 0
+        if not direction:
+            continue
+        if zero_filter and direction * line[index] <= 0:
+            continue
+        events.append((index, -direction if fade else direction))
+    return events
+
+
+def macd_zero(bars, fast=12, slow=26, signal=9, fade=False):
+    """The MACD line crossing zero, which is the fast EMA crossing the slow one.
+
+    A slower, less frequent event than the signal cross, and the one that claims
+    to mark a change of trend rather than a wobble inside one.
+    """
+    line, _, _ = _macd_series(bars, fast, slow, signal)
+    opens = _session_opens(bars)
+    warmup = slow + signal
+    events = []
+    for index in range(max(warmup, 1), len(bars)):
+        if index in opens:
+            continue
+        before, now = line[index - 1], line[index]
+        direction = 1 if before <= 0 < now else -1 if before >= 0 > now else 0
+        if direction:
+            events.append((index, -direction if fade else direction))
+    return events
+
+
+def macd_histogram(bars, fast=12, slow=26, signal=9, run=3):
+    """The histogram turning over after a run, which is meant to lead the cross.
+
+    Bars growing means the gap between the lines is widening; the first bar that
+    shrinks after a run of growth is the earliest hint that momentum is fading.
+    Taken as a fade: a turn down at the top of a positive histogram reads short,
+    a turn up at the bottom of a negative one reads long.
+    """
+    _, _, histogram = _macd_series(bars, fast, slow, signal)
+    opens = _session_opens(bars)
+    warmup = slow + signal
+    events = []
+    for index in range(max(warmup, 1) + run, len(bars)):
+        if index in opens:
+            continue
+        prior = histogram[index - run - 1:index]
+        rising = all(b > a for a, b in zip(prior, prior[1:]))
+        falling = all(b < a for a, b in zip(prior, prior[1:]))
+        last = histogram[index - 1]
+        if rising and histogram[index] < last and last > 0:
+            events.append((index, -1))
+        elif falling and histogram[index] > last and last < 0:
+            events.append((index, 1))
+    return events
+
+
+def macd_divergence(bars, fast=12, slow=26, signal=9, lookback=12):
+    """A new price extreme the MACD line refuses to confirm.
+
+    The one MACD reading people actually attribute an edge to. A higher high in
+    price with a lower high in MACD is read as the move running out of fuel, and
+    traded against. Judged over a fixed lookback rather than by hand-picked
+    swings, because a swing anyone can see in hindsight is not a signal.
+    """
+    line, _, _ = _macd_series(bars, fast, slow, signal)
+    opens = _session_opens(bars)
+    warmup = slow + signal
+    events = []
+    last = -lookback
+    for index in range(max(warmup, 1) + lookback, len(bars)):
+        if index in opens or index - last < lookback:
+            continue
+        window = range(index - lookback, index)
+        direction = 0
+        if bars[index]["high"] > max(bars[j]["high"] for j in window) \
+                and line[index] < max(line[j] for j in window):
+            direction = -1
+        elif bars[index]["low"] < min(bars[j]["low"] for j in window) \
+                and line[index] > min(line[j] for j in window):
+            direction = 1
+        if direction:
+            # One event per lookback window. A price grinding to new highs on
+            # flat momentum satisfies this on every bar of the grind, and an
+            # agent cannot take the same trade sixty times in a row.
+            events.append((index, direction))
+            last = index
+    return events
+
+
 CANDIDATES = [
     ("opening range break", lambda b: opening_range(b, 30)),
     ("opening range fade", lambda b: opening_range(b, 30, fade=True)),
@@ -334,5 +477,11 @@ CANDIDATES = [
     ("alphatrend 14/2", lambda b: alphatrend(b, 14, 2.0)),
     ("candle range 1.0x", lambda b: candle_range(b, 1.0)),
     ("candle range 1.5x", lambda b: candle_range(b, 1.5)),
+    ("macd cross 12/26/9", lambda b: macd_cross(b)),
+    ("macd cross 5/13/5", lambda b: macd_cross(b, 5, 13, 5)),
+    ("macd cross + zero filter", lambda b: macd_cross(b, zero_filter=True)),
+    ("macd zero line", lambda b: macd_zero(b)),
+    ("macd histogram turn", lambda b: macd_histogram(b)),
+    ("macd divergence", lambda b: macd_divergence(b)),
     ("clock control 60m", lambda b: time_of_day(b, 60)),
 ]
