@@ -8,6 +8,7 @@ export default function Dashboard() {
   const [data, setData] = useState([]);
   const [mode, setMode] = useState('LOCAL');
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     fetchSignals();
@@ -15,14 +16,18 @@ export default function Dashboard() {
 
   const fetchSignals = async () => {
     setLoading(true);
+    setError('');
     try {
-      const response = await axios.post('http://localhost:5000/api/signals', { symbol, price: 100 });
+      const response = await axios.post('http://localhost:5001/api/signals', { symbol, price: 100 });
       setSignals(response.data);
-      setData([...data, { time: new Date().toLocaleTimeString(), signal: response.data.signal === 'BUY' ? 1 : -1 }]);
+      setData((previousData) => [...previousData, { time: new Date().toLocaleTimeString(), signal: response.data.signal === 'BUY' ? 1 : -1 }]);
     } catch (error) {
       console.error('Error fetching signals:', error);
+      setSignals(null);
+      setError(error.response?.data?.error || 'Could not fetch market data. Check that the backend is running and try again.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
@@ -41,7 +46,11 @@ export default function Dashboard() {
           </button>
         </div>
 
+        {error && <p role="alert" className="mb-4 text-red-300">{error}</p>}
+
         {signals && (
+          <>
+          <p className="mb-3 text-sm text-gray-400">{signals.symbol} · ₹{signals.price} · {signals.data_source} · Data as of {new Date(signals.as_of).toLocaleString()}</p>
           <div className="grid grid-cols-4 gap-4">
             <div className="bg-slate-700 p-4 rounded">
               <p className="text-gray-400 text-sm">Signal</p>
@@ -60,6 +69,7 @@ export default function Dashboard() {
               <p className="text-xl font-bold text-yellow-400">{(signals.confidence * 100).toFixed(0)}%</p>
             </div>
           </div>
+          </>
         )}
       </div>
 

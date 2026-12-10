@@ -12,7 +12,7 @@ export default function SettingsDashboard() {
 
   const fetchModes = async () => {
     try {
-      const response = await axios.get('http://localhost:5000/api/modes');
+      const response = await axios.get('http://localhost:5001/api/modes');
       setModes(response.data);
     } catch (error) {
       console.error('Error fetching modes:', error);
@@ -22,7 +22,7 @@ export default function SettingsDashboard() {
   const switchMode = async (mode) => {
     setLoading(true);
     try {
-      await axios.post('http://localhost:5000/api/config/mode', { mode });
+      await axios.post('http://localhost:5001/api/config/mode', { mode });
       setCurrentMode(mode);
     } catch (error) {
       console.error('Error switching mode:', error);

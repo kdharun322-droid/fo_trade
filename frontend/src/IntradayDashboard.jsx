@@ -6,16 +6,20 @@ export default function IntradayDashboard() {
   const [timeframe, setTimeframe] = useState('5min');
   const [signals, setSignals] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
 
   const fetchIntradaySignals = async () => {
     setLoading(true);
+    setError('');
     try {
-      const response = await axios.post('http://localhost:5000/api/intraday-signals', { symbol, price: 100, timeframe });
+      const response = await axios.post('http://localhost:5001/api/intraday-signals', { symbol, price: 100, timeframe });
       setSignals(response.data);
     } catch (error) {
       console.error('Error fetching intraday signals:', error);
+      setError(error.response?.data?.error || 'Could not reach the backend. Make sure it is running on port 5001, then try again.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   };
 
   return (
@@ -37,6 +41,8 @@ export default function IntradayDashboard() {
           {loading ? 'Loading...' : 'Get Signal'}
         </button>
       </div>
+
+      {error && <p role="alert" className="mb-4 text-red-300">{error}</p>}
 
       {signals && (
         <div className="grid grid-cols-5 gap-4">

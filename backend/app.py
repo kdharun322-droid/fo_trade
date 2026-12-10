@@ -4,6 +4,8 @@ from kiteconnect import KiteConnect
 import os
 from dotenv import load_dotenv
 import logging
+from data_fetcher import fetch_history
+from strategy import generate_signal, generate_intraday_signal
 
 load_dotenv()
 app = Flask(__name__)
@@ -26,7 +28,7 @@ def get_symbols():
 def kite_login():
     try:
         global kite
-        api_key = os.getenv('ZERODHA_API_KEY')
+        api_key = os.getenv('KITE_API_KEY') or os.getenv('ZERODHA_API_KEY')
         kite = KiteConnect(api_key=api_key)
         return jsonify({'login_url': kite.login_url()})
     except Exception as e:
@@ -37,7 +39,7 @@ def kite_callback():
     try:
         global kite
         request_token = request.args.get('request_token')
-        api_secret = os.getenv('ZERODHA_API_SECRET')
+        api_secret = os.getenv('KITE_API_SECRET') or os.getenv('ZERODHA_API_SECRET')
         session = kite.generate_session(request_token, api_secret=api_secret)
         return jsonify({'access_token': session['access_token'], 'status': 'success'})
     except Exception as e:
@@ -47,14 +49,32 @@ def kite_callback():
 def fetch_data():
     try:
         data = request.get_json()
-        symbol = data.get('symbol')
-        return jsonify({'symbol': symbol, 'price': 100.0, 'high': 102.0, 'low': 98.0})
+        symbol = (data or {}).get('symbol', '').strip().upper()
+        history = fetch_history(symbol)
+        latest = history.iloc[-1]
+        previous_close = float(history['Close'].iloc[-2]) if len(history) > 1 else float(latest['Close'])
+        return jsonify({
+            'symbol': symbol,
+            'price': round(float(latest['Close']), 2),
+            'open': round(float(latest['Open']), 2),
+            'high': round(float(latest['High']), 2),
+            'low': round(float(latest['Low']), 2),
+            'previous_close': round(previous_close, 2),
+            'as_of': history.index[-1].isoformat(),
+        })
     except Exception as e:
-        return jsonify({'error': str(e)}), 400
+        return jsonify({'error': str(e)}), 502
 
 @app.route('/api/signals', methods=['POST'])
 def get_signals():
-    return jsonify({'signal': 'BUY', 'macd': 0.5, 'rsi': 35, 'confidence': 0.75})
+    try:
+        data = request.get_json() or {}
+        symbol = data.get('symbol', '').strip().upper()
+        history = fetch_history(symbol)
+        return jsonify(generate_signal(symbol, history))
+    except Exception as e:
+        logging.exception('Could not calculate signal')
+        return jsonify({'error': str(e)}), 502
 
 @app.route('/api/options-signals', methods=['POST'])
 def get_options_signals():
@@ -62,7 +82,18 @@ def get_options_signals():
 
 @app.route('/api/intraday-signals', methods=['POST'])
 def get_intraday_signals():
-    return jsonify({'signal': 'BUY', 'entry': 100.5, 'stop_loss': 99.5, 'take_profit': 102.0})
+    try:
+        data = request.get_json() or {}
+        symbol = data.get('symbol', '').strip().upper()
+        timeframe = data.get('timeframe', '5min')
+        intervals = {'5min': '5m', '15min': '15m'}
+        if timeframe not in intervals:
+            return jsonify({'error': 'Timeframe must be 5min or 15min.'}), 400
+        history = fetch_history(symbol, period='5d', interval=intervals[timeframe])
+        return jsonify(generate_intraday_signal(symbol, history, timeframe))
+    except Exception as e:
+        logging.exception('Could not calculate intraday signal')
+        return jsonify({'error': str(e)}), 502
 
 @app.route('/api/modes', methods=['GET'])
 def get_modes():
@@ -82,4 +113,4 @@ def place_order():
         return jsonify({'error': str(e)}), 400
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5000)
+    app.run(debug=True, host='0.0.0.0', port=5001)
