@@ -378,6 +378,21 @@ button { color: inherit; }
   .stale-actions label { grid-column: 1 / -1; }
 }
 
+/* Flatten everything. Loud on purpose, and two clicks away from firing. */
+.kill-switch { width: 100%; margin-top: 12px; padding: 11px 16px; border: 1px solid var(--tomato); border-radius: 5px; background: var(--tomato); color: #fff7e9; font: 600 11px/1 'DM Mono', monospace; letter-spacing: .14em; text-transform: uppercase; cursor: pointer; transition: background .15s ease; }
+.kill-switch:hover:enabled { background: #b63a2c; }
+.kill-switch:disabled { opacity: .55; cursor: default; }
+.kill-confirm { margin-top: 12px; padding: 14px; border: 1px solid var(--tomato); border-radius: 6px; background: #fff4f0; display: grid; gap: 10px; }
+.kill-confirm p { margin: 0; font-size: 13px; }
+.kill-option { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--ink); }
+.kill-option input { width: 14px; height: 14px; accent-color: var(--tomato); }
+.kill-warning { color: var(--tomato); font-size: 12px !important; line-height: 1.5; }
+.kill-actions { display: grid; grid-template-columns: 1fr auto; gap: 9px; align-items: center; }
+.kill-actions .kill-switch { margin-top: 0; }
+.kill-actions .position-close { width: auto; margin: 0; padding: 10px 16px; }
+.kill-report { margin-top: 12px; padding: 12px 14px; border: 1px solid var(--line); border-left: 3px solid var(--green); border-radius: 5px; background: var(--surface); display: grid; gap: 7px; font-size: 12px; line-height: 1.5; }
+.kill-report .position-close, .error-note .position-close { width: auto; justify-self: start; margin: 2px 0 0; padding: 6px 13px; }
+
 @media (max-width: 1080px) {
   .scalp-grid { grid-template-columns: minmax(0, 1.5fr) minmax(240px, .9fr); }
 }

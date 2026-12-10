@@ -77,6 +77,91 @@ function StaleRow({ position, onClose, onDiscard, busy }) {
   );
 }
 
+/**
+ * Get out of everything at once.
+ *
+ * Armed in two steps on purpose: it closes every live leg and cannot be undone.
+ * Without a broker session it can only clear the book, and says so plainly —
+ * believing you are flat when the position is still live is the expensive mistake.
+ */
+function KillSwitch({ count, atRisk, broker, onFlatten, running }) {
+  const [armed, setArmed] = useState(false);
+  const [sendOrders, setSendOrders] = useState(true);
+
+  if (!count) return null;
+
+  if (!armed) {
+    return (
+      <button className="kill-switch" onClick={() => setArmed(true)} disabled={running}>
+        Flatten everything
+      </button>
+    );
+  }
+
+  return (
+    <div className="kill-confirm">
+      <p>
+        <b>Close {count} leg{count > 1 ? 's' : ''} now</b> · {rupees(atRisk)} at risk
+      </p>
+      {broker ? (
+        <label className="kill-option">
+          <input
+            type="checkbox"
+            checked={sendOrders}
+            onChange={(event) => setSendOrders(event.target.checked)}
+          />
+          <span>Send market exit orders to Kite</span>
+        </label>
+      ) : (
+        <p className="kill-warning">
+          No Kite session, so this clears the book only. If these legs are live at your
+          broker, square them off there yourself.
+        </p>
+      )}
+      <div className="kill-actions">
+        <button
+          className="kill-switch"
+          disabled={running}
+          onClick={async () => { await onFlatten(broker && sendOrders); setArmed(false); }}
+        >
+          {running ? 'Flattening…' : (broker && sendOrders ? 'Sell everything at market' : 'Clear the book')}
+        </button>
+        <button className="position-close discard-button" disabled={running} onClick={() => setArmed(false)}>
+          Cancel
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** What the kill switch actually managed to do, kept on screen until dismissed. */
+function FlattenReport({ report, onDismiss }) {
+  const tone = report.failed.length ? 'error-note' : 'kill-report';
+  return (
+    <div className={tone} role="status">
+      <div>
+        <b>
+          {report.closed.length
+            ? `Closed ${report.closed.length} leg${report.closed.length > 1 ? 's' : ''} for ${rupees(report.realised)}`
+            : 'Nothing was closed'}
+        </b>
+        {report.orders_sent && report.closed.length > 0 && ' · exit orders sent to Kite'}
+        {!report.orders_sent && report.closed.length > 0 && ' · book only, no orders were sent'}
+      </div>
+      {report.closed.some((row) => !row.priced) && (
+        <div>Some legs could not be priced and were booked at their entry — correct those in your records.</div>
+      )}
+      {report.failed.map((row) => (
+        <div key={row.id}>{row.id} is still open: {row.error}</div>
+      ))}
+      {report.skipped.map((row) => (
+        <div key={row.id}>{row.id} left for you to reconcile: {row.reason}</div>
+      ))}
+      <button className="position-close discard-button" onClick={onDismiss}>Dismiss</button>
+    </div>
+  );
+}
+
 function PositionRow({ position, onClose, closing }) {
   if (position.error) {
     return (
@@ -137,6 +222,8 @@ export default function PositionMonitor({ refreshToken }) {
   const [past, setPast] = useState(null);
   const [closing, setClosing] = useState('');
   const [error, setError] = useState('');
+  const [flattening, setFlattening] = useState(false);
+  const [report, setReport] = useState(null);
 
   const load = useCallback(async () => {
     try {
@@ -185,11 +272,27 @@ export default function PositionMonitor({ refreshToken }) {
     }
   };
 
+  const flattenAll = async (sendOrders) => {
+    setFlattening(true);
+    setReport(null);
+    try {
+      const response = await axios.post(`${API}/positions/flatten`, { send_orders: sendOrders });
+      setReport(response.data);
+      setError('');
+      await load();
+    } catch (requestError) {
+      setError(requestError.response?.data?.error || 'Could not flatten the book.');
+    } finally {
+      setFlattening(false);
+    }
+  };
+
   const positions = data?.positions || [];
   const totals = data?.totals;
   const needsAction = totals?.needs_action > 0;
+  const liveLegs = positions.filter((position) => !position.stale && !position.error);
 
-  if (!positions.length && !past?.count) return null;
+  if (!positions.length && !past?.count && !report) return null;
 
   return (
     <section className={`market-card monitor-card ${needsAction ? 'monitor-alert' : ''}`} id="open-positions">
@@ -210,7 +313,16 @@ export default function PositionMonitor({ refreshToken }) {
         )}
       </div>
 
+      <KillSwitch
+        count={liveLegs.length}
+        atRisk={totals?.at_risk}
+        broker={Boolean(data?.broker)}
+        onFlatten={flattenAll}
+        running={flattening}
+      />
+
       {error && <div role="alert" className="error-note">{error}</div>}
+      {report && <FlattenReport report={report} onDismiss={() => setReport(null)} />}
 
       {positions.length > 0 && (
         <div className="position-list">

@@ -13,7 +13,8 @@ from data_fetcher import fetch_history, fetch_latest_quote
 from options_chain import build_chain, contract_spec, fno_universe
 from options_scalper import TIMEFRAMES, minutes_to_close, scalp_signal, scan
 from options_strategy import get_option_suggestions
-from position_monitor import close_position, drop_position, history, open_position, snapshot
+from position_monitor import (broker_live, close_position, drop_position, flatten_all,
+                              history, open_position, snapshot)
 from paper_trading import PaperTradingEngine
 from risk_manager import RiskManager
 from strategy import generate_signal
@@ -166,6 +167,25 @@ def positions_discard():
         return jsonify({'discarded': drop_position(body.get('id'))['id']})
     except ValueError as error:
         return jsonify({'error': str(error)}), 404
+    except Exception as error:
+        return _fail(str(error), 400)
+
+
+@app.route('/api/positions/flatten', methods=['POST'])
+def positions_flatten():
+    """Close every live leg at once.
+
+    Exit orders go out only when send_orders is set and a broker session exists.
+    Without one this flattens the book alone, which leaves any real position
+    untouched at the broker, so the caller is told exactly which happened.
+    """
+    try:
+        body = request.get_json(silent=True) or {}
+        send_orders = bool(body.get('send_orders'))
+        if send_orders and not broker_live():
+            return jsonify({'error': 'Not logged in to Kite, so no exit order can be sent. '
+                                     'Log in first, or flatten the book alone and exit by hand.'}), 401
+        return jsonify(flatten_all(send_orders=send_orders, product=body.get('product', 'MIS')))
     except Exception as error:
         return _fail(str(error), 400)
 

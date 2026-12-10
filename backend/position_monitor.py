@@ -197,7 +197,8 @@ def _verdict(position, premium, momentum, minutes_in, left):
 def snapshot():
     """Current state and an exit verdict for every open leg."""
     if not _open:
-        return {"positions": [], "totals": None, "as_of": datetime.now().isoformat(timespec="seconds")}
+        return {"positions": [], "totals": None, "broker": broker_live(),
+                "as_of": datetime.now().isoformat(timespec="seconds")}
 
     left = minutes_to_close()
     spots, momenta = {}, {}
@@ -275,7 +276,8 @@ def snapshot():
         "needs_action": sum(1 for row in rows if row.get("action") in {"EXIT", "RECONCILE"}),
     } if rows else None
 
-    return {"positions": rows, "totals": totals, "as_of": datetime.now().isoformat(timespec="seconds")}
+    return {"positions": rows, "totals": totals, "broker": broker_live(),
+            "as_of": datetime.now().isoformat(timespec="seconds")}
 
 
 def close_position(position_id, exit_premium=None):
@@ -302,6 +304,93 @@ def close_position(position_id, exit_premium=None):
         _closed.append(record)
         _save()
     return record
+
+
+def broker_live():
+    """Whether a Kite session exists, without building a client to find out."""
+    return bool((os.getenv("KITE_API_KEY") or os.getenv("ZERODHA_API_KEY"))
+                and (os.getenv("KITE_ACCESS_TOKEN") or os.getenv("ZERODHA_ACCESS_TOKEN")))
+
+
+def _exit_order(position, product="MIS"):
+    """Send a market SELL to close one long option leg, returning the order id.
+
+    Raises when there is no broker session or the order is rejected, so the
+    caller can leave the leg open in the book instead of reporting it flat.
+    """
+    from data_fetcher import _kite_client
+
+    client = _kite_client()
+    if client is None:
+        raise RuntimeError("No broker session, so nothing can be routed.")
+    if not position.get("tradingsymbol"):
+        raise RuntimeError("This leg has no tradingsymbol, so it cannot be routed.")
+
+    exchange = "BFO" if position["underlying"] in {"SENSEX", "BANKEX"} else "NFO"
+    return client.place_order(
+        variety="regular",
+        tradingsymbol=position["tradingsymbol"],
+        exchange=exchange,
+        transaction_type="SELL",
+        quantity=int(position["quantity"]),
+        order_type="MARKET",
+        product=product,
+    )
+
+
+def flatten_all(send_orders=False, product="MIS"):
+    """Get out of every live leg at once.
+
+    Stale legs are left where they are. The broker squared those off at some
+    earlier close, so selling them again would open a fresh short rather than
+    close anything — they need reconciling, not flattening.
+
+    A leg whose exit order is rejected stays open in the book. The risk is still
+    live, and a book that says flat when it is not is worse than no book at all.
+    Once an order does go through the leg is always closed here, falling back to
+    the entry premium if it cannot be priced, so the two can never disagree.
+    """
+    closed, failed, skipped = [], [], []
+    spots = {}
+
+    for position in list(_open.values()):
+        stale = _stale_reason(position)
+        if stale:
+            skipped.append({"id": position["id"], "reason": f"{stale} Reconcile it instead."})
+            continue
+
+        order_id = None
+        if send_orders:
+            try:
+                order_id = _exit_order(position, product)
+            except Exception as error:
+                failed.append({"id": position["id"], "error": str(error)})
+                continue
+
+        priced = True
+        try:
+            underlying = position["underlying"]
+            if underlying not in spots:
+                spots[underlying] = fetch_latest_quote(underlying)["price"]
+            premium = _live_premium(position, spots[underlying])[0]
+        except Exception:
+            premium, priced = position["entry_premium"], False
+
+        try:
+            record = close_position(position["id"], premium)
+        except Exception as error:
+            failed.append({"id": position["id"], "error": str(error), "order_id": order_id})
+            continue
+
+        closed.append({**record, "exit_order_id": order_id, "priced": priced})
+
+    return {
+        "closed": closed,
+        "failed": failed,
+        "skipped": skipped,
+        "orders_sent": bool(send_orders),
+        "realised": round(sum(row["pnl"] for row in closed), 2),
+    }
 
 
 def history():
