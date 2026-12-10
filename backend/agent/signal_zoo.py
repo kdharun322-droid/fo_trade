@@ -140,6 +140,170 @@ def squeeze_break(bars, window=20, tightness=0.6):
     return events
 
 
+def _true_ranges(bars, day):
+    """Wilder's true range for each bar of a session, the first one its own range."""
+    ranges = []
+    for position, index in enumerate(day):
+        bar = bars[index]
+        if position == 0:
+            ranges.append(bar["high"] - bar["low"])
+            continue
+        previous = bars[day[position - 1]]["close"]
+        ranges.append(max(bar["high"] - bar["low"],
+                          abs(bar["high"] - previous),
+                          abs(bar["low"] - previous)))
+    return ranges
+
+
+def _atr_series(bars, day, period):
+    """Rolling ATR, Wilder-smoothed, as a value per bar. None until it is defined."""
+    ranges = _true_ranges(bars, day)
+    out = [None] * len(ranges)
+    if len(ranges) <= period:
+        return out
+    average = sum(ranges[:period]) / period
+    out[period - 1] = average
+    for position in range(period, len(ranges)):
+        average = (average * (period - 1) + ranges[position]) / period
+        out[position] = average
+    return out
+
+
+def _rsi_series(bars, day, period):
+    """Rolling RSI on closes, Wilder-smoothed. None until it is defined."""
+    closes = [bars[index]["close"] for index in day]
+    out = [None] * len(closes)
+    if len(closes) <= period:
+        return out
+    gains = [max(b - a, 0) for a, b in zip(closes, closes[1:])]
+    losses = [max(a - b, 0) for a, b in zip(closes, closes[1:])]
+    avg_gain = sum(gains[:period]) / period
+    avg_loss = sum(losses[:period]) / period
+    for position in range(period, len(gains) + 1):
+        if position > period:
+            avg_gain = (avg_gain * (period - 1) + gains[position - 1]) / period
+            avg_loss = (avg_loss * (period - 1) + losses[position - 1]) / period
+        out[position] = 100.0 if avg_loss == 0 else 100 - (100 / (1 + avg_gain / avg_loss))
+    return out
+
+
+def supertrend(bars, period=10, multiplier=3.0):
+    """The band flip: ATR bands either side of the median price, ratcheted.
+
+    The band only ever moves towards price while the trend holds, so it behaves
+    as a trailing stop that is also the entry for the other side. The event is
+    the flip, not the state, for the same reason the MACD rule fires on its
+    crossover: "price is above the band" stays true for hours, and an agent
+    acting on the state pays brokerage for every bar of it.
+
+    Computed per session rather than continuously. An overnight gap flips this
+    indicator reliably and the flip is untradeable, because it has already
+    happened by the time the market reopens.
+    """
+    events = []
+    for day in _by_day(bars):
+        atr = _atr_series(bars, day, period)
+        trend = None
+        upper = lower = None
+        for position, index in enumerate(day):
+            if atr[position] is None:
+                continue
+            bar = bars[index]
+            middle = (bar["high"] + bar["low"]) / 2
+            raw_upper = middle + multiplier * atr[position]
+            raw_lower = middle - multiplier * atr[position]
+            previous_close = bars[day[position - 1]]["close"] if position else bar["close"]
+
+            # The ratchet: a band holds its ground unless price has broken it.
+            upper = raw_upper if upper is None or previous_close > upper else min(raw_upper, upper)
+            lower = raw_lower if lower is None or previous_close < lower else max(raw_lower, lower)
+
+            if trend is None:
+                trend = 1 if bar["close"] >= middle else -1
+                continue
+            if trend == 1 and bar["close"] < lower:
+                trend = -1
+                events.append((index, -1))
+            elif trend == -1 and bar["close"] > upper:
+                trend = 1
+                events.append((index, 1))
+    return events
+
+
+def alphatrend(bars, period=14, multiplier=1.0, gate=50):
+    """A trailing line offset by ATR, with the direction gated by RSI.
+
+    The published script gates on money flow and falls back to RSI when there
+    is no volume. There is no volume here, so the fallback is the only version
+    available, and it is the one implemented rather than a volume proxy that
+    would measure something else.
+
+    The event is the line crossing where it stood two bars ago, which is how
+    the original marks its turns.
+    """
+    events = []
+    for day in _by_day(bars):
+        atr = _atr_series(bars, day, period)
+        rsi = _rsi_series(bars, day, period)
+        line = []
+        for position, index in enumerate(day):
+            if atr[position] is None or rsi[position] is None:
+                line.append(None)
+                continue
+            bar = bars[index]
+            previous = next((value for value in reversed(line) if value is not None), None)
+            if rsi[position] >= gate:
+                value = bar["low"] - atr[position] * multiplier
+                value = value if previous is None else max(value, previous)
+            else:
+                value = bar["high"] + atr[position] * multiplier
+                value = value if previous is None else min(value, previous)
+            line.append(value)
+
+            if position < 2 or line[position - 2] is None or line[position - 1] is None:
+                continue
+            was, now = line[position - 2], value
+            before = line[position - 1]
+            if before <= line[position - 2] and now > was:
+                events.append((index, 1))
+            elif before >= line[position - 2] and now < was:
+                events.append((index, -1))
+    return events
+
+
+def candle_range(bars, min_range_multiple=1.0, window=20):
+    """Candle Range Theory: a sweep of one candle's extreme that closes back inside.
+
+    Structure rather than an average, which is why it is worth testing next to
+    the trend family: the claim is that running a prior candle's high and
+    failing to hold above it is the move being sold into, so the next leg goes
+    the other way.
+
+    The reference candle has to be of a size worth sweeping, or this fires on
+    every doji in the session and measures nothing.
+    """
+    events = []
+    for day in _by_day(bars):
+        if len(day) < window + 2:
+            continue
+        for position in range(window, len(day) - 1):
+            index = day[position]
+            reference = bars[index]
+            recent = [bars[i]["high"] - bars[i]["low"] for i in day[position - window:position]]
+            median = statistics.median(recent)
+            size = reference["high"] - reference["low"]
+            if median <= 0 or size < min_range_multiple * median:
+                continue
+            following = bars[day[position + 1]]
+            swept_high = following["high"] > reference["high"] and following["close"] < reference["high"]
+            swept_low = following["low"] < reference["low"] and following["close"] > reference["low"]
+            if swept_high and not swept_low:
+                events.append((day[position + 1], -1))
+            elif swept_low and not swept_high:
+                events.append((day[position + 1], 1))
+    return events
+
+
 def time_of_day(bars, minute_offset=60, bar_minutes=5, direction=1):
     """Fire at the same moment every session, always the same way.
 
@@ -164,5 +328,11 @@ CANDIDATES = [
     ("TWAP fade 1.5x", lambda b: twap_extension(b, 1.5, fade=True)),
     ("TWAP follow 1.5x", lambda b: twap_extension(b, 1.5, fade=False)),
     ("squeeze break", lambda b: squeeze_break(b)),
+    ("supertrend 10/3", lambda b: supertrend(b, 10, 3.0)),
+    ("supertrend 7/2", lambda b: supertrend(b, 7, 2.0)),
+    ("alphatrend 14/1", lambda b: alphatrend(b, 14, 1.0)),
+    ("alphatrend 14/2", lambda b: alphatrend(b, 14, 2.0)),
+    ("candle range 1.0x", lambda b: candle_range(b, 1.0)),
+    ("candle range 1.5x", lambda b: candle_range(b, 1.5)),
     ("clock control 60m", lambda b: time_of_day(b, 60)),
 ]
