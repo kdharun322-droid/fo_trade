@@ -154,16 +154,25 @@ def account_day(force=False):
     further = 0.0
     unbounded = 0
     for leg in legs:
-        # Priced from today's starting mark, not from entry. On a leg carried
-        # overnight the entry value includes a loss already taken on an earlier
-        # day; what today can still lose is what the leg was worth at the
-        # previous close. A leg opened today has no close to use, and its entry
-        # is the right figure.
-        baseline = leg.get("close_price") or leg["average_price"]
+        # Priced where the leg is NOW, because that is what is left to lose.
+        #
+        # Pricing it at the day's starting mark counts the day's loss twice:
+        # once in open_pnl, which is already the move from that mark, and
+        # again in the risk still said to be on the table. On a leg carried in
+        # at 85.15 and now worth 63.50, the day was -26,738 and the remaining
+        # risk 78,423 -- together 105,160, the whole of what it was worth this
+        # morning, which is right. Baselining instead at 85.15 reported
+        # 131,898, overstating the worst case by exactly the 26,738 already
+        # gone, and shutting the desk that much earlier than the cap says.
+        #
+        # last_price is absent on an illiquid leg that has not traded; the
+        # starting mark is the next best estimate of what it is worth, and
+        # entry is the fallback for a leg opened today.
+        mark = leg.get("last_price") or leg.get("close_price") or leg["average_price"]
         if leg["quantity"] > 0:
-            further += baseline * leg["quantity"]
+            further += mark * leg["quantity"]
         else:
-            further += abs(baseline * leg["quantity"])
+            further += abs(mark * leg["quantity"])
             unbounded += 1
 
     # The day figures, not the lifetime ones. A position carried overnight
