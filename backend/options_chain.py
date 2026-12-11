@@ -4,7 +4,7 @@ import math
 import os
 from datetime import date, datetime, timedelta
 
-from data_fetcher import fetch_latest_quote, get_market_instruments
+from data_fetcher import fetch_latest_quote, get_market_instruments, quote_keys
 
 # Fallback contract specs used only when the Kite instrument master is unavailable.
 # Exchange lot sizes are revised periodically, so Kite is always preferred.
@@ -146,7 +146,7 @@ def live_premium(tradingsymbol, exchange="NFO"):
         return None
     try:
         key = f"{exchange}:{tradingsymbol}"
-        quote = (client.quote([key]) or {}).get(key)
+        quote = quote_keys([key]).get(key)
     except Exception:
         return None
     price = (quote or {}).get("last_price")
@@ -256,7 +256,7 @@ def _live_premiums(underlying, expiry_iso, strikes):
         return {}
 
     keys = [f"{exchange}:{row['tradingsymbol']}" for row in contracts[:120]]
-    quotes = client.quote(keys)
+    quotes = quote_keys(keys)
     premiums = {}
     for row in contracts:
         quote = quotes.get(f"{exchange}:{row['tradingsymbol']}")

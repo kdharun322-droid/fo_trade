@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 from functools import lru_cache
 import os
 import re
+import threading
 
 import pandas as pd
 import yfinance as yf
@@ -145,7 +146,54 @@ def _fetch_kite_history(client, symbol, period, interval):
     return history
 
 
+HISTORY_TTL_SECONDS = float(os.getenv("FO_HISTORY_TTL") or 15.0)
+HISTORY_CACHE_MAX = 16
+
+_history_cache = {}
+_history_locks = {}
+_history_guard = threading.Lock()
+
+
+def _history_lock(key):
+    with _history_guard:
+        return _history_locks.setdefault(key, threading.Lock())
+
+
 def fetch_history(symbol, period="3mo", interval="1d"):
+    """OHLCV history, cached briefly and fetched once per identical request.
+
+    Kite's historical endpoint allows three requests a second. A single scan
+    asks for one symbol's bars per symbol, the signal asks again for the one
+    on screen, and the monitor asks for every underlying it is watching -- all
+    within the same moment, all for bars that change once a minute. Firing
+    those concurrently is what produced "Too many requests" on the scan.
+
+    Two things happen here. Identical requests inside the window share one
+    answer, and concurrent identical requests share one fetch rather than
+    racing: the second caller waits on the lock and finds the result already
+    there. A copy goes back to each caller, so nobody can edit the cache from
+    underneath anyone else.
+    """
+    import time as _time
+
+    key = ((symbol or "").strip().upper(), period, interval)
+    hit = _history_cache.get(key)
+    if hit and _time.time() - hit[0] < HISTORY_TTL_SECONDS:
+        return hit[1].copy()
+
+    with _history_lock(key):
+        hit = _history_cache.get(key)
+        if hit and _time.time() - hit[0] < HISTORY_TTL_SECONDS:
+            return hit[1].copy()
+        frame = _fetch_history(symbol, period, interval)
+        _history_cache[key] = (_time.time(), frame)
+        if len(_history_cache) > HISTORY_CACHE_MAX:
+            oldest = min(_history_cache, key=lambda k: _history_cache[k][0])
+            _history_cache.pop(oldest, None)
+        return frame.copy()
+
+
+def _fetch_history(symbol, period="3mo", interval="1d"):
     """Fetch OHLCV history from Kite when configured, otherwise Yahoo Finance."""
     if not (symbol or "").strip():
         raise ValueError("A stock symbol is required.")
@@ -166,6 +214,91 @@ def fetch_history(symbol, period="3mo", interval="1d"):
     return history
 
 
+QUOTE_TTL_SECONDS = float(os.getenv("FO_QUOTE_TTL") or 2.0)
+RATE_LIMIT_PAUSE = 0.4
+
+_quote_cache = {}
+_quote_lock = threading.Lock()
+_quote_fetch_lock = threading.Lock()
+
+
+def _cached_quotes(keys, now):
+    """Whatever is still fresh, and what is left to ask for."""
+    have, missing = {}, []
+    for key in keys:
+        entry = _quote_cache.get(key)
+        if entry and now - entry[0] < QUOTE_TTL_SECONDS:
+            have[key] = entry[1]
+        else:
+            missing.append(key)
+    return have, missing
+
+
+def quote_keys(keys):
+    """Kite quotes for these instrument keys, batched and briefly cached.
+
+    Kite allows one quote request a second. A single refresh of the desk asks
+    for the same handful of instruments from five different places -- the
+    signal, the scan, the chain, the order ticket, the position monitor -- and
+    each of those used to be its own request, one per instrument. That is how
+    "Too many requests" arrives, and it arrives worst exactly when the market
+    is busy and the screen matters.
+
+    Identical asks within a couple of seconds now share one answer, and what is
+    genuinely needed goes in a single batched call rather than one call per
+    leg. The window is short on purpose: this is a scalping desk, and a price
+    held longer than a breath is a different kind of wrong.
+    """
+    import time as _time
+
+    keys = list(dict.fromkeys(k for k in keys if k))
+    if not keys:
+        return {}
+    client = _kite_client()
+    if client is None:
+        return {}
+
+    now = _time.time()
+    with _quote_lock:
+        have, missing = _cached_quotes(keys, now)
+    if not missing:
+        return have
+
+    # One quote request at a time, across the whole process. The limit is one
+    # a second, so there is nothing to gain by racing, and six concurrent
+    # scans asking for the same chain used to send six identical requests at
+    # once. Whoever gets here first fetches; the rest wait a moment and find
+    # the answer already cached.
+    with _quote_fetch_lock:
+        with _quote_lock:
+            have, missing = _cached_quotes(keys, _time.time())
+        if not missing:
+            return have
+        try:
+            fresh = client.quote(missing) or {}
+        except Exception as error:
+            # One retry, because the limit is per second and the pause outlasts it.
+            if "too many" not in str(error).lower():
+                raise
+            _time.sleep(RATE_LIMIT_PAUSE)
+            fresh = client.quote(missing) or {}
+
+    stamp = _time.time()
+    with _quote_lock:
+        for key, value in fresh.items():
+            _quote_cache[key] = (stamp, value)
+    have.update(fresh)
+    return have
+
+
+def warm_quotes(keys):
+    """Fetch these in one call so the per-item lookups that follow are free."""
+    try:
+        return quote_keys(keys)
+    except Exception:
+        return {}
+
+
 def fetch_latest_quote(symbol):
     """Fetch the latest available quote snapshot for an index or NSE stock."""
     normalized = (symbol or "").strip().upper()
@@ -177,7 +310,7 @@ def fetch_latest_quote(symbol):
     client = _kite_client()
     if client is not None:
         key = f"{exchange}:{trading_symbol}"
-        result = client.quote(key).get(key)
+        result = quote_keys([key]).get(key)
         if not result:
             raise ValueError(f"Kite returned no latest quote for {trading_symbol}.")
         ohlc = result.get("ohlc", {})

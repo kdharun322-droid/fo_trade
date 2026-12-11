@@ -325,16 +325,34 @@ def drop_position(position_id):
     return position
 
 
+def _leg_key(position):
+    """The exchange key for a leg, or None if it has no tradingsymbol."""
+    if not position.get("tradingsymbol"):
+        return None
+    exchange = "BFO" if position["underlying"] in {"SENSEX", "BANKEX"} else "NFO"
+    return f"{exchange}:{position['tradingsymbol']}"
+
+
+def _warm_legs(positions):
+    """One quote call for every leg about to be re-priced.
+
+    Without this the monitor asked Kite once per leg, every five seconds, on
+    top of everything else the desk was asking for. Kite allows one quote
+    request a second.
+    """
+    from data_fetcher import warm_quotes
+
+    warm_quotes([_leg_key(position) for position in positions])
+
+
 def _live_premium(position, spot):
     """Re-price the leg, preferring a traded quote over the model."""
-    from data_fetcher import _kite_client
+    from data_fetcher import quote_keys
 
-    client = _kite_client()
-    if client is not None and position.get("tradingsymbol"):
-        exchange = "BFO" if position["underlying"] in {"SENSEX", "BANKEX"} else "NFO"
-        key = f"{exchange}:{position['tradingsymbol']}"
+    key = _leg_key(position)
+    if key:
         try:
-            quote = client.quote(key).get(key)
+            quote = quote_keys([key]).get(key)
             if quote and quote.get("last_price"):
                 return round(float(quote["last_price"]), 2), "Kite live"
         except Exception:
@@ -393,6 +411,7 @@ def snapshot():
     spots, momenta = {}, {}
     rows = []
 
+    _warm_legs(_open.values())
     for position in list(_open.values()):
         stale = _stale_reason(position)
         if stale:
@@ -590,6 +609,7 @@ def flatten_all(send_orders=False, product="MIS"):
     closed, failed, skipped = [], [], []
     spots = {}
 
+    _warm_legs(_open.values())
     for position in list(_open.values()):
         stale = _stale_reason(position)
         if stale:
