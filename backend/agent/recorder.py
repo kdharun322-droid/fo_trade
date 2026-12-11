@@ -27,7 +27,8 @@ import logging
 from datetime import date, datetime, time
 
 from data_fetcher import _kite_client, fetch_history, fetch_latest_quote
-from options_chain import atm_strike, contract_spec, strike_step_for
+from options_chain import (RATE, atm_strike, contract_spec, implied_vol,
+                           strike_step_for)
 
 from .store import Store
 
@@ -160,9 +161,42 @@ def record_chain(symbol, store, expiry=None, strikes_each_side=STRIKES_EACH_SIDE
             "spread_percent": round(spread / last * 100, 3) if spread and last else None,
             "oi": quote.get("oi"),
             "volume": quote.get("volume"),
-            "iv": quote.get("implied_volatility"),
+            # Solved from the premium, because Kite does not publish it.
+            #
+            # This read quote.get("implied_volatility") for the whole of the
+            # recorder's life. A Kite option quote has no such key -- it
+            # carries last_price, ohlc, depth, oi, volume and the circuit
+            # limits, and nothing else -- so every row ever written stored
+            # None: 1,260 of 1,260 when this was found. The docstring above
+            # names implied volatility as one of the things only published
+            # live, which made it the one column that could not be
+            # reconstructed afterwards, and the one being thrown away.
+            "iv": _implied(spot, row, expiry, last),
         })
     return store.append("chain", symbol, records)
+
+
+def _implied(spot, contract, expiry, premium):
+    """Volatility backed out of the recorded premium, or None if it will not solve.
+
+    Recorded as a percentage, which is how it is read and quoted. None where
+    the premium sits at or under intrinsic, so a row says it has no measurement
+    rather than carrying a default that looks like one.
+    """
+    if not premium or not spot:
+        return None
+    try:
+        # Parsed strictly rather than through days_to_expiry, which answers 7
+        # for a date it cannot read. On a screen that is a harmless guess; in
+        # a file kept to be read back months later it is a vol solved against
+        # the wrong tenor, stored as though it had been measured.
+        days = max((datetime.fromisoformat(str(expiry)).date() - date.today()).days, 0)
+        solved = implied_vol(float(spot), float(contract["strike"]),
+                             max(days, 0.25) / 365, RATE,
+                             float(premium), contract["instrument_type"], default=None)
+    except Exception:
+        return None
+    return round(solved * 100, 2) if solved else None
 
 
 def run_once(symbols, store=None, with_chain=True):

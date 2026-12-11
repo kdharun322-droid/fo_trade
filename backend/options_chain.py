@@ -8,11 +8,16 @@ from data_fetcher import fetch_latest_quote, get_market_instruments, quote_keys
 
 # Fallback contract specs used only when the Kite instrument master is unavailable.
 # Exchange lot sizes are revised periodically, so Kite is always preferred.
+# Lots last checked against the instrument master on 2026-12-11, when four of
+# the five were stale: NIFTY 75, BANKNIFTY 35, FINNIFTY 65 and MIDCPNIFTY 140
+# were all a revision behind. Kite is preferred over this table precisely
+# because that keeps happening -- but the research harness reads the table
+# when it runs offline, so a stale entry there quietly prices every backtest.
 INDEX_SPECS = {
-    "NIFTY": {"lot": 75, "strike_step": 50, "exchange": "NFO", "weekly": True, "weekday": 3},
-    "BANKNIFTY": {"lot": 35, "strike_step": 100, "exchange": "NFO", "weekly": False, "weekday": 3},
-    "FINNIFTY": {"lot": 65, "strike_step": 50, "exchange": "NFO", "weekly": False, "weekday": 1},
-    "MIDCPNIFTY": {"lot": 140, "strike_step": 25, "exchange": "NFO", "weekly": False, "weekday": 0},
+    "NIFTY": {"lot": 65, "strike_step": 50, "exchange": "NFO", "weekly": True, "weekday": 3},
+    "BANKNIFTY": {"lot": 30, "strike_step": 100, "exchange": "NFO", "weekly": False, "weekday": 3},
+    "FINNIFTY": {"lot": 60, "strike_step": 50, "exchange": "NFO", "weekly": False, "weekday": 1},
+    "MIDCPNIFTY": {"lot": 120, "strike_step": 25, "exchange": "NFO", "weekly": False, "weekday": 0},
     "SENSEX": {"lot": 20, "strike_step": 100, "exchange": "BFO", "weekly": True, "weekday": 1},
 }
 
@@ -32,6 +37,9 @@ STOCK_LOTS = {
 }
 
 INDEX_UNIVERSE = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX"]
+
+# Risk-free rate used for discounting. Short-dated options barely notice it.
+RATE = 0.065
 
 
 def _norm_cdf(x):
@@ -77,16 +85,20 @@ def black_scholes(spot, strike, years, rate, iv, option_type, floor=0.05):
     }
 
 
-def implied_vol(spot, strike, years, rate, premium, option_type):
+def implied_vol(spot, strike, years, rate, premium, option_type, default=0.18):
     """Back the volatility out of a traded premium so re-pricing starts from the fill.
 
     Without this a position registered at its actual fill would jump in value the
     moment the monitor re-prices it at some assumed vol.
+
+    A premium at or below intrinsic cannot be solved -- the bisection has no
+    monotonic range to search. Callers that would rather know than be handed a
+    guess pass default=None.
     """
     premium = float(premium)
     intrinsic = max(spot - strike, 0) if option_type == "CE" else max(strike - spot, 0)
     if premium <= intrinsic or premium <= 0.05:
-        return 0.18
+        return default
 
     low, high = 0.01, 5.0
     for _ in range(64):
@@ -271,6 +283,32 @@ def _live_premiums(underlying, expiry_iso, strikes):
     return premiums
 
 
+def _marked(model, live, spot, strike, years, fallback_iv, option_type):
+    """Take the live premium and the greeks that go with it.
+
+    Overwriting only the premium leaves delta, gamma, theta and vega describing
+    an option priced at the assumed vol, printed beside a premium the market
+    set at a different one. Theta is where that hurts: at a measured 13.6% the
+    25650 put decays 15.98 a day, while the 18% assumption showed 21.83 -- 37%
+    of decay that is not there, on the figure a scalper is racing.
+
+    So the vol is backed out of the premium first, and the greeks recomputed at
+    it. Deep in the money a premium at or below intrinsic cannot be solved; the
+    model greeks stay and `iv` says None, rather than quietly implying the
+    assumption was a measurement.
+    """
+    solved = implied_vol(spot, strike, years, RATE, live["premium"], option_type, default=None)
+    greeks = (black_scholes(spot, strike, years, RATE, solved, option_type)
+              if solved else model)
+    return {**greeks,
+            "premium": live["premium"],
+            "iv": round(solved * 100, 2) if solved else None,
+            "iv_source": "solved from the premium" if solved else "assumed",
+            "oi": live["oi"],
+            "volume": live["volume"],
+            "tradingsymbol": live["tradingsymbol"]}
+
+
 def build_chain(underlying, expiry=None, depth=7, iv=0.18):
     """Build a CE/PE strike ladder around the money with greeks for each leg."""
     underlying = (underlying or "").strip().upper()
@@ -289,14 +327,14 @@ def build_chain(underlying, expiry=None, depth=7, iv=0.18):
 
     rows = []
     for strike in strikes:
-        call = black_scholes(spot, strike, years, 0.065, iv, "CE")
-        put = black_scholes(spot, strike, years, 0.065, iv, "PE")
+        call = black_scholes(spot, strike, years, RATE, iv, "CE")
+        put = black_scholes(spot, strike, years, RATE, iv, "PE")
         call_live = live.get((float(strike), "CE"))
         put_live = live.get((float(strike), "PE"))
         if call_live and call_live["premium"] > 0:
-            call = {**call, "premium": call_live["premium"], "oi": call_live["oi"], "volume": call_live["volume"], "tradingsymbol": call_live["tradingsymbol"]}
+            call = _marked(call, call_live, spot, strike, years, iv, "CE")
         if put_live and put_live["premium"] > 0:
-            put = {**put, "premium": put_live["premium"], "oi": put_live["oi"], "volume": put_live["volume"], "tradingsymbol": put_live["tradingsymbol"]}
+            put = _marked(put, put_live, spot, strike, years, iv, "PE")
         rows.append({
             "strike": strike,
             "moneyness": "ATM" if strike == centre else ("ITM" if strike < centre else "OTM"),
