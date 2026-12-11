@@ -29,11 +29,68 @@ function marketLabel(health) {
   return left ? `${left} min to close` : 'Market closed';
 }
 
+const LIVE_INDICES = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX'];
+const TICK_MS = 500;
+
+const price = (value) => value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+// Straight from the websocket, which the exchange pushes about four times a
+// second. Polling our own memory costs nothing and spends no part of Kite's
+// one-request-a-second REST limit, which is what made the index step rather
+// than move.
+function useLiveTicks() {
+  const [ticks, setTicks] = useState({});
+  const [stream, setStream] = useState(null);
+  useEffect(() => {
+    let alive = true;
+    const read = () => axios
+      .get(`http://localhost:5001/api/ticks?symbols=${LIVE_INDICES.join(',')}`)
+      .then((response) => {
+        if (!alive) return;
+        setTicks(response.data.ticks || {});
+        setStream(response.data.stream || null);
+      })
+      .catch(() => { if (alive) setStream(null); });
+    read();
+    const timer = window.setInterval(read, TICK_MS);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
+  return { ticks, stream };
+}
+
+function LiveIndex({ name, tick, onOpen }) {
+  const [flash, setFlash] = useState('');
+  const previous = React.useRef(null);
+  useEffect(() => {
+    if (!tick) return;
+    if (previous.current !== null && tick.price !== previous.current) {
+      setFlash(tick.price > previous.current ? 'tick-up' : 'tick-down');
+      const clear = window.setTimeout(() => setFlash(''), 350);
+      previous.current = tick.price;
+      return () => window.clearTimeout(clear);
+    }
+    previous.current = tick.price;
+  }, [tick]);
+
+  return (
+    <button className={`ticker-index ${flash}`} onClick={() => onOpen(name)}>
+      {name}
+      <b>{tick ? price(tick.price) : '—'}</b>
+      {tick && (
+        <span className={tick.change >= 0 ? 'positive' : 'negative'}>
+          {tick.change >= 0 ? '+' : ''}{tick.change_percent}%
+        </span>
+      )}
+    </button>
+  );
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('scalper');
   const [menuOpen, setMenuOpen] = useState(false);
   const [health, setHealth] = useState(null);
   const [chartTarget, setChartTarget] = useState(null);
+  const { ticks, stream } = useLiveTicks();
 
   useEffect(() => {
     const ping = () => axios.get('http://localhost:5001/api/health')
@@ -105,10 +162,13 @@ export default function App() {
         )}
 
         <div className="ticker-strip">
-          <span className="ticker-label">ON THE TAPE</span>
+          <span className={`ticker-label ${stream?.connected ? 'ticker-live' : ''}`}>
+            {stream?.connected ? 'LIVE' : 'ON THE TAPE'}
+          </span>
+          {LIVE_INDICES.map((name) => (
+            <LiveIndex key={name} name={name} tick={ticks[name]} onOpen={openIndex} />
+          ))}
           <button onClick={() => selectTab('scalper')}>1-MIN SETUPS <b>Scalp now</b><span className="ticker-arrow">↗</span></button>
-          <button onClick={() => openIndex('NIFTY')}>NIFTY <b>Weekly</b><span className="ticker-arrow">↗</span></button>
-          <button onClick={() => openIndex('BANKNIFTY')}>BANKNIFTY <b>Monthly</b><span className="ticker-arrow">↗</span></button>
           <button onClick={() => selectTab('paper')}>PAPER <b>Practise first</b><span className="ticker-arrow">↘</span></button>
         </div>
 

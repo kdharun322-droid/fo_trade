@@ -543,3 +543,14 @@ button { color: inherit; }
 
 /* Said once, at the top, because a screen showing yesterday looks broken. */
 .market-note { margin: 0; padding: 7px 18px; border-bottom: 1px solid var(--line); background: #efe5cd; color: #6b6353; font: 9px/1.5 'DM Mono', monospace; }
+
+/* The index strip. A tick lands about every 250ms, so the flash is short
+   enough not to smear and long enough to catch the eye. */
+.ticker-index { display: inline-flex; align-items: baseline; gap: 6px; padding: 4px 9px; border: 1px solid transparent; border-radius: 4px; background: transparent; font: 9px 'DM Mono', monospace; letter-spacing: .06em; color: #6b6353; cursor: pointer; transition: background .2s, border-color .2s; }
+.ticker-index:hover { border-color: #cdbfa2; }
+.ticker-index b { font-size: 11px; color: #2f2a22; font-variant-numeric: tabular-nums; }
+.ticker-index span { font-size: 9px; }
+.ticker-index.tick-up { background: #cce9de; }
+.ticker-index.tick-down { background: #f6d3c6; }
+.ticker-label.ticker-live { color: #116d56; }
+.ticker-label.ticker-live::before { content: '◉ '; }

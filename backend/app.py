@@ -8,6 +8,7 @@ from flask_cors import CORS
 from kiteconnect import KiteConnect
 
 import broker
+import ticker
 from credentials import credential
 from backtest_engine import BacktestEngine
 from config_manager import ConfigManager
@@ -40,6 +41,21 @@ WATCHLIST = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX']
 def _fail(message, status=502):
     logging.exception(message)
     return jsonify({'error': message}), status
+
+
+@app.route('/api/ticks', methods=['GET'])
+def ticks():
+    """The latest streamed tick for each symbol asked for.
+
+    Reads memory. No Kite request is made here however often it is called,
+    which is the whole point: the REST quote endpoint allows one request a
+    second, and an index that really moves four times a second cannot be shown
+    moving through it.
+    """
+    asked = [s for s in (request.args.get('symbols') or '').split(',') if s.strip()]
+    symbols = asked or ticker.default_symbols()
+    ticker.ensure(symbols)
+    return jsonify({'ticks': ticker.latest(symbols), 'stream': ticker.state()})
 
 
 @app.route('/api/health', methods=['GET'])
