@@ -18,6 +18,17 @@ const navigation = [
   { id: 'settings', label: 'Preferences', icon: '⚙' },
 ];
 
+// Before 09:15 the clock would read "375 min to close", which is true and
+// useless: it looks like a running session on a screen showing yesterday.
+function marketLabel(health) {
+  const phase = health?.market_phase;
+  if (phase === 'pre-open') return 'Pre-open · opens 09:15';
+  if (phase === 'before') return 'Market closed · opens 09:15';
+  if (phase === 'closed') return 'Market closed';
+  const left = health?.minutes_to_close;
+  return left ? `${left} min to close` : 'Market closed';
+}
+
 export default function App() {
   const [activeTab, setActiveTab] = useState('scalper');
   const [menuOpen, setMenuOpen] = useState(false);
@@ -44,7 +55,6 @@ export default function App() {
   };
 
   const online = Boolean(health);
-  const minutesLeft = health?.minutes_to_close;
 
   return (
     <div className="trade-app">
@@ -84,11 +94,15 @@ export default function App() {
           </div>
           <div className="topbar-right">
             <span className={online ? 'market-status' : 'market-status status-offline'}>
-              <i /> {online ? (minutesLeft ? `${minutesLeft} min to close` : 'Market closed') : 'Backend offline'}
+              <i /> {online ? marketLabel(health) : 'Backend offline'}
             </span>
             <span className="avatar-chip">KD</span>
           </div>
         </header>
+
+        {online && health?.market_note && (
+          <div className="market-note">{health.market_note}</div>
+        )}
 
         <div className="ticker-strip">
           <span className="ticker-label">ON THE TAPE</span>

@@ -13,7 +13,8 @@ from backtest_engine import BacktestEngine
 from config_manager import ConfigManager
 from data_fetcher import fetch_history, fetch_latest_quote
 from options_chain import build_chain, contract_spec, fno_universe
-from options_scalper import TIMEFRAMES, minutes_to_close, scalp_signal, scan
+from options_scalper import (PHASE_NOTES, TIMEFRAMES, market_phase, minutes_to_close,
+                             scalp_signal, scan)
 from options_strategy import get_option_suggestions
 from position_monitor import (RiskCapBreached, broker_live, broker_session, close_position, drop_position,
                               flatten_all, history, open_position, risk_state, set_loss_cap,
@@ -46,10 +47,13 @@ def health():
     # broker_connected means a session that works, not credentials that exist.
     # The header, and the order ticket behind it, are both read off this.
     connected, reason = broker_session()
+    phase = market_phase()
     return jsonify({
         'status': 'healthy',
         'mode': config.current_mode,
         'minutes_to_close': minutes_to_close(),
+        'market_phase': phase,
+        'market_note': PHASE_NOTES.get(phase) or None,
         'broker_connected': connected,
         'broker_credentials': broker_live(),
         'broker_reason': reason or None,

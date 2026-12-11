@@ -105,6 +105,37 @@ def _resample(frame, minutes):
     return resampled
 
 
+PRE_OPEN = time(9, 0)
+
+
+def market_phase(now=None):
+    """Which part of the day it is, in the exchange's terms.
+
+    The desk reads minute bars, and NSE publishes none before 09:15. Between
+    09:00 and 09:15 quotes move in the pre-open auction while the chart, the
+    signal and the scan all still show yesterday, which looks exactly like a
+    desk that has stopped working. Naming the phase is the difference between
+    "nothing is updating" and "nothing has traded yet".
+    """
+    moment = (now or datetime.now()).time()
+    if moment < PRE_OPEN:
+        return "before"
+    if moment < MARKET_OPEN:
+        return "pre-open"
+    if moment < MARKET_CLOSE:
+        return "open"
+    return "closed"
+
+
+PHASE_NOTES = {
+    "before": "The market has not opened. Prices and bars are from the last session.",
+    "pre-open": "Pre-open auction. Quotes move, but no minute bars print until 09:15, "
+                "so the chart and the signals still show the last session.",
+    "open": "",
+    "closed": "The market has closed. Everything shown is from today's session.",
+}
+
+
 def minutes_to_close(now=None):
     now = (now or datetime.now()).time()
     if now >= MARKET_CLOSE:
