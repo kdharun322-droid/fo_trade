@@ -14,6 +14,11 @@ is simply lost. A long-running job wakes with the machine, notices the market is
 open and starts recording, and because each pass re-fetches a week, whatever was
 missed while the lid was shut is backfilled rather than gone.
 
+What backfills is the bars. The chain does not, so while the market is open the
+job also asks the Mac not to idle out from under it -- held from inside the
+process rather than wrapped around the plist, so it lapses outside hours. See
+agent.awake; nothing about the launchd definition changes for it.
+
 Nothing here touches the broker or places an order. It reads market data and
 appends it to a directory.
 """

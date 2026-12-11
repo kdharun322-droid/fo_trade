@@ -11,11 +11,13 @@ kept in memory between passes, so stopping it costs at most the current minute
 and starting it again backfills whatever was missed.
 """
 
+import atexit
 import logging
 import sys
 import time
 from datetime import datetime
 
+from . import awake
 from .recorder import market_is_open, record_chain, run_once
 from .store import Store
 
@@ -115,27 +117,39 @@ def once(symbols=None, with_chain=True):
 
 
 def run(symbols=None, poll_seconds=BAR_SECONDS):
-    """Poll while the market is open, idle politely when it is not."""
+    """Poll while the market is open, idle politely when it is not.
+
+    The machine is held awake only across the open branch. Outside hours this
+    is sleeping a minute at a time and there is nothing worth keeping the Mac
+    up for; inside them an idle timeout costs chain data that cannot be
+    fetched back. See agent.awake.
+    """
     symbols = symbols or SYMBOLS
     store = Store()
     logging.info("Recording %s into %s", ", ".join(symbols), store.root)
+    atexit.register(awake.release)
     waiting = False
-    while True:
-        if not market_is_open():
-            if not waiting:
-                logging.info("Market closed. Waiting.")
-                waiting = True
-            time.sleep(60)
-            continue
-        waiting = False
-        try:
-            tally = run_once(symbols, store)
-            added = {name: count for name, count in tally.items() if count}
-            if added:
-                logging.info("recorded %s", added)
-        except Exception as error:                      # Never let one bad poll end the day.
-            logging.warning("Pass failed, carrying on: %s", error)
-        time.sleep(poll_seconds)
+    try:
+        while True:
+            if not market_is_open():
+                if not waiting:
+                    logging.info("Market closed. Waiting.")
+                    waiting = True
+                awake.release()
+                time.sleep(60)
+                continue
+            waiting = False
+            awake.hold()
+            try:
+                tally = run_once(symbols, store)
+                added = {name: count for name, count in tally.items() if count}
+                if added:
+                    logging.info("recorded %s", added)
+            except Exception as error:                  # Never let one bad poll end the day.
+                logging.warning("Pass failed, carrying on: %s", error)
+            time.sleep(poll_seconds)
+    finally:
+        awake.release()
 
 
 if __name__ == "__main__":
