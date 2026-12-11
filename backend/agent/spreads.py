@@ -32,6 +32,11 @@ NEAR_THE_MONEY_STRIKES = 2
 # stops describing a cost worth modelling.
 MIN_PREMIUM = 20.0
 
+# NSE continuous trading. Outside it a quote is the closing book, not a price
+# anyone could have paid.
+SESSION_OPEN = (9, 15)
+SESSION_CLOSE = (15, 30)
+
 
 def _percentile(values, fraction):
     if not values:
@@ -47,6 +52,27 @@ def _strike_step(records):
     return min(gaps) if gaps else 50.0
 
 
+def _in_session(stamp):
+    """Was the market open when this was recorded?
+
+    A snapshot taken after the close still returns a book -- the closing one,
+    wider than anything you could have traded into, and unchanged however long
+    it sits there. `./fo collect once` run by hand in the evening writes rows
+    like any other, and they used to be counted.
+
+    They are not a small contamination either. The first real measurement drew
+    8 of NIFTY's 80 legs from a 21:38 snapshot the night before, at 0.66%
+    against the session's 0.24%, and those night rows made one trading day look
+    like two -- which switched off the "one session is a sample of one" guard
+    and let a suggested harness assumption print off a single session.
+    """
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return False
+    return SESSION_OPEN <= (moment.hour, moment.minute) <= SESSION_CLOSE
+
+
 def tradeable(records, near=NEAR_THE_MONEY_STRIKES, min_premium=MIN_PREMIUM):
     """The subset a scalper could actually buy: quoted both sides, near the money."""
     if not records:
@@ -55,6 +81,8 @@ def tradeable(records, near=NEAR_THE_MONEY_STRIKES, min_premium=MIN_PREMIUM):
     keep = []
     for row in records:
         premium = row.get("last_price") or 0
+        if not _in_session(row.get("ts")):
+            continue
         if not row.get("bid") or not row.get("ask") or row.get("spread_percent") is None:
             continue
         if premium < min_premium:
@@ -123,8 +151,9 @@ def report(symbols=("NIFTY", "BANKNIFTY"), store=None):
         found = measure(symbol, store)
         if not found["tradeable"]:
             if found["records"]:
-                print(f"{symbol}: {found['records']} legs recorded, none near the money "
-                      f"with a two-sided quote above Rs{MIN_PREMIUM:.0f}.")
+                print(f"{symbol}: {found['records']} legs recorded, none of them in "
+                      f"session hours and near the money with a two-sided quote "
+                      f"above Rs{MIN_PREMIUM:.0f}.")
             else:
                 print(f"{symbol}: nothing recorded yet.")
             print()
@@ -152,7 +181,8 @@ def report(symbols=("NIFTY", "BANKNIFTY"), store=None):
             print("  because entries cluster in the fast moves that widen the book).")
         print()
     if not seen:
-        print("Chain snapshots are only taken while the market is open.")
+        print("Only quotes recorded between 09:15 and 15:30 count here; a book")
+        print("read after the close is not one anybody could have traded into.")
         print("Run  ./fo collect run  through a session, then come back.")
 
 
