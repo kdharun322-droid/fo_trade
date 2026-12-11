@@ -45,7 +45,7 @@ def check(symbol="NIFTY"):
     with no usable token collects bars happily and quietly skips the two streams
     that are actually hard to get back.
     """
-    from data_fetcher import credential
+    from credentials import credential
 
     from . import ENV_FILE
 

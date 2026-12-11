@@ -488,7 +488,7 @@ def broker_live():
     broker as connected when it is not is how the kill switch ends up offering
     to send orders that cannot go anywhere.
     """
-    from data_fetcher import credential
+    from credentials import credential
 
     return bool(credential("KITE_API_KEY", "ZERODHA_API_KEY")
                 and credential("KITE_ACCESS_TOKEN", "ZERODHA_ACCESS_TOKEN"))

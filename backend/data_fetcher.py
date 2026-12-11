@@ -37,26 +37,10 @@ def broker_symbol(symbol):
     return "NSE", normalized
 
 
-PLACEHOLDER_PREFIXES = ("your_", "<", "changeme", "xxx")
-
-
-def credential(*names):
-    """The first real value among these environment variables, else None.
-
-    A freshly copied .env carries values like `your_access_token_here`, and a
-    non-empty string is enough to make every caller believe a broker session
-    exists. The UI then reports the broker as connected, the recorder hammers a
-    dead endpoint once a minute, and the kill switch offers to send live exit
-    orders. A placeholder has to count as absent, not as a credential.
-    """
-    import os as _os
-
-    for name in names:
-        value = (_os.getenv(name) or "").strip()
-        if not value or value.lower().startswith(PLACEHOLDER_PREFIXES):
-            continue
-        return value
-    return None
+# Re-exported so every existing caller keeps working. The definitions live in
+# credentials.py, which imports nothing heavier than os, so reading a key does
+# not require a working pandas.
+from credentials import PLACEHOLDER_PREFIXES, credential  # noqa: F401
 
 
 def _kite_client():

@@ -38,7 +38,7 @@ PAGE = b"""<html><body style="font-family:-apple-system;padding:60px;text-align:
 
 def _credentials():
     """Key and secret, with placeholder values treated as absent."""
-    from data_fetcher import credential
+    from credentials import credential
 
     return (credential("ZERODHA_API_KEY", "KITE_API_KEY"),
             credential("ZERODHA_API_SECRET", "KITE_API_SECRET"))
@@ -184,7 +184,7 @@ def restart_recorder():
 
 def check():
     """Whether the stored token still works. Exit code 0 if it does."""
-    from data_fetcher import credential
+    from credentials import credential
 
     key, _ = _credentials()
     token = credential(TOKEN_KEY, "KITE_ACCESS_TOKEN")
