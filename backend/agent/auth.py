@@ -22,6 +22,7 @@ import sys
 import threading
 import urllib.parse
 import webbrowser
+from datetime import date, datetime
 from pathlib import Path
 
 from . import ENV_FILE
@@ -182,6 +183,83 @@ def restart_recorder():
               "Run: ./fo schedule install")
 
 
+SECRET_KEYS = (TOKEN_KEY, "KITE_ACCESS_TOKEN", "ZERODHA_API_KEY", "KITE_API_KEY",
+               "ZERODHA_API_SECRET", "KITE_API_SECRET")
+
+
+def _overridden_by_shell():
+    """Names where the live environment disagrees with the .env file.
+
+    load_dotenv does not replace a variable that is already set, so a value
+    exported in a shell profile quietly wins over the file. Editing .env then
+    changes nothing, the file looks correct, and the login keeps failing for a
+    reason nothing on screen mentions. Compares only for equality; no value is
+    read out or printed.
+    """
+    try:
+        from dotenv import dotenv_values
+        in_file = dotenv_values(ENV_FILE)
+    except Exception:
+        return []
+    clashes = []
+    for name in SECRET_KEYS:
+        stored = (in_file.get(name) or "").strip()
+        live = (os.getenv(name) or "").strip()
+        if stored and live and stored != live:
+            clashes.append(name)
+    return clashes
+
+
+def _explain_rejection(key, token):
+    """Why Kite might be saying that, from facts that are local to this machine.
+
+    Kite answers "Incorrect `api_key` or `access_token`" for an expired token,
+    for a token issued to a different app, and for a request token pasted where
+    an access token belongs. One message, three causes, so the message alone
+    cannot tell anyone what to do. Nothing here prints a secret; it reports
+    verdicts about them.
+    """
+    print()
+    explained = False
+    try:
+        written = datetime.fromtimestamp(ENV_FILE.stat().st_mtime)
+        print(f"  {ENV_FILE} last written {written:%Y-%m-%d %H:%M}")
+        if written.date() < date.today():
+            explained = True
+            print("    That is before today. A Kite token lasts one trading day, so")
+            print("    this one cannot work now however correct it looks. If you")
+            print("    refreshed on another machine, the token is in that machine's")
+            print("    .env and has not reached this one.")
+    except OSError:
+        print(f"  {ENV_FILE} could not be read.")
+
+    clashes = _overridden_by_shell()
+    if clashes:
+        explained = True
+        print(f"  The shell is overriding .env for: {', '.join(clashes)}")
+        print("    load_dotenv leaves a variable alone if it is already set, so a")
+        print("    value exported in your shell profile beats the file you just")
+        print("    edited. Clear it and try again:")
+        for name in clashes:
+            print(f"      unset {name}")
+
+    for label, value in (("api key", key), ("access token", token)):
+        if not value.isalnum():
+            explained = True
+            print(f"  The stored {label} is not plain letters and digits.")
+            print("    Usually a stray quote, space or newline in .env.")
+
+    # Only when nothing above accounted for it. Listing every possible cause
+    # under one that has already been identified is how a diagnostic stops
+    # being read.
+    if not explained and not clashes:
+        print("  If the file is today's and the shell is not overriding it, the")
+        print("  remaining cause is a mismatch: the token was issued to a different")
+        print("  app than ZERODHA_API_KEY names, or a request token was pasted in")
+        print("  place of an access token. Both are fixed the same way:")
+        print("      ./fo auth refresh")
+
+
 def check():
     """Whether the stored token still works. Exit code 0 if it does."""
     from credentials import credential
@@ -200,6 +278,7 @@ def check():
         return True
     except Exception as error:
         print(f"Token is not usable: {error}")
+        _explain_rejection(key, token)
         return False
 
 
