@@ -132,8 +132,27 @@ def typical_atr(bars, period=14):
     return round(statistics.median(values), 2) if values else 0.0
 
 
-def cost_hurdle(spot, hold_minutes, days_to_expiry=3, iv=0.18, lot_size=75, lots=1,
-                spread_percent=2.0, strike_step=50, rates=None):
+def lot_size_for(symbol="NIFTY"):
+    """The exchange lot, asked for rather than assumed.
+
+    Lots are revised every few months and the revisions are not small: NIFTY
+    went 75 to 65 while `lot_size=75` sat in the signature below, so every
+    hurdle in the research priced a contract that no longer traded. The error
+    was mild in that direction -- a fixed Rs20 brokerage spread over fewer
+    units raises the per-unit cost, moving the hurdle about 0.19 points, and
+    no candidate sat that close to its bar -- but it is not a number worth
+    carrying by hand. contract_spec prefers the live instrument master and
+    falls back to a table, so this works offline too.
+    """
+    try:
+        from options_chain import contract_spec
+        return int(contract_spec(symbol)["lot_size"])
+    except Exception:
+        return 65
+
+
+def cost_hurdle(spot, hold_minutes, days_to_expiry=3, iv=0.18, lot_size=None, lots=1,
+                spread_percent=2.0, strike_step=50, rates=None, symbol="NIFTY"):
     """How far the index must move for an at-the-money option buy to break even.
 
     This is the number the measured edge has to beat. It puts both sides of the
@@ -149,7 +168,7 @@ def cost_hurdle(spot, hold_minutes, days_to_expiry=3, iv=0.18, lot_size=75, lots
     from .costs import round_trip
     from .pricing import SESSION_MINUTES
 
-    quantity = lot_size * lots
+    quantity = (lot_size or lot_size_for(symbol)) * lots
     strike = round(float(spot) / strike_step) * strike_step
 
     entry_years = (days_to_expiry + 1.0) / 365
@@ -179,7 +198,7 @@ def cost_hurdle(spot, hold_minutes, days_to_expiry=3, iv=0.18, lot_size=75, lots
     }
 
 
-def hurdle_by_instrument(spot, hold_minutes, lot_size=75, rates=None):
+def hurdle_by_instrument(spot, hold_minutes, lot_size=None, rates=None, symbol="NIFTY"):
     """What each way of expressing a view costs, in index points.
 
     Any signal has to be bigger than one of these numbers to be worth acting on,
@@ -195,6 +214,8 @@ def hurdle_by_instrument(spot, hold_minutes, lot_size=75, rates=None):
 
     from .costs import round_trip
     from .pricing import SESSION_MINUTES
+
+    lot_size = lot_size or lot_size_for(symbol)
 
     def option(days, offset, spread_percent, label):
         strike = round((spot - offset) / 50) * 50

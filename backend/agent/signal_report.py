@@ -43,7 +43,7 @@ def run(symbol="NIFTY", period="60d", interval="5m", bar_minutes=5, permutations
             if "mean_points" not in found:
                 print(f"{label:<22} {minutes:>5}m {found['events']:>7}  {found['verdict']}")
                 continue
-            hurdle = cost_hurdle(bars[-1]["close"], minutes, days_to_expiry=3)["index_points_needed"]
+            hurdle = cost_hurdle(bars[-1]["close"], minutes, days_to_expiry=3, symbol=symbol)["index_points_needed"]
             if found["significant"]:
                 significant.append((label, minutes, found["p_value"]))
             print(f"{label:<22} {minutes:>5}m {found['events']:>7} {found['mean_points']:>9} "

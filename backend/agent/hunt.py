@@ -65,7 +65,7 @@ def run(symbol="NIFTY", period="60d", interval="5m", bar_minutes=5, permutations
             minutes = ahead * bar_minutes
             tried += 1
             found = study(discovery, events, ahead, permutations=permutations)
-            hurdle = cost_hurdle(spot, minutes, days_to_expiry=3)["index_points_needed"]
+            hurdle = cost_hurdle(spot, minutes, days_to_expiry=3, symbol=symbol)["index_points_needed"]
             print(_row(label, minutes, found, hurdle))
             if "mean_points" in found and found["significant"] and found["mean_points"] > hurdle:
                 survivors.append((label, build, ahead, minutes, found))
@@ -87,7 +87,7 @@ def run(symbol="NIFTY", period="60d", interval="5m", bar_minutes=5, permutations
     for label, build, ahead, minutes, discovered in survivors:
         events = build(holdout)
         found = study(holdout, events, ahead, permutations=permutations)
-        hurdle = cost_hurdle(spot, minutes, days_to_expiry=3)["index_points_needed"]
+        hurdle = cost_hurdle(spot, minutes, days_to_expiry=3, symbol=symbol)["index_points_needed"]
         print(_row(label, minutes, found, hurdle))
         if "mean_points" in found and found["mean_points"] > hurdle and found["p_value"] < 0.10:
             confirmed.append((label, minutes, discovered, found))
