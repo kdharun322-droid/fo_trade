@@ -8,13 +8,14 @@ from flask_cors import CORS
 from kiteconnect import KiteConnect
 
 import broker
+from credentials import credential
 from backtest_engine import BacktestEngine
 from config_manager import ConfigManager
 from data_fetcher import fetch_history, fetch_latest_quote
 from options_chain import build_chain, contract_spec, fno_universe
 from options_scalper import TIMEFRAMES, minutes_to_close, scalp_signal, scan
 from options_strategy import get_option_suggestions
-from position_monitor import (RiskCapBreached, broker_live, close_position, drop_position,
+from position_monitor import (RiskCapBreached, broker_live, broker_session, close_position, drop_position,
                               flatten_all, history, open_position, risk_state, set_loss_cap,
                               snapshot)
 from paper_trading import PaperTradingEngine
@@ -42,11 +43,16 @@ def _fail(message, status=502):
 
 @app.route('/api/health', methods=['GET'])
 def health():
+    # broker_connected means a session that works, not credentials that exist.
+    # The header, and the order ticket behind it, are both read off this.
+    connected, reason = broker_session()
     return jsonify({
         'status': 'healthy',
         'mode': config.current_mode,
         'minutes_to_close': minutes_to_close(),
-        'broker_connected': broker_live(),
+        'broker_connected': connected,
+        'broker_credentials': broker_live(),
+        'broker_reason': reason or None,
     })
 
 
@@ -403,7 +409,7 @@ def paper_portfolio():
 def kite_login():
     try:
         global kite
-        kite = KiteConnect(api_key=os.getenv('ZERODHA_API_KEY'))
+        kite = KiteConnect(api_key=credential('ZERODHA_API_KEY', 'KITE_API_KEY'))
         return jsonify({'login_url': kite.login_url()})
     except Exception as error:
         return _fail(str(error), 400)
@@ -413,7 +419,8 @@ def kite_login():
 def kite_callback():
     try:
         global kite
-        session = kite.generate_session(request.args.get('request_token'), api_secret=os.getenv('ZERODHA_API_SECRET'))
+        session = kite.generate_session(request.args.get('request_token'),
+                                       api_secret=credential('ZERODHA_API_SECRET', 'KITE_API_SECRET'))
         kite.set_access_token(session['access_token'])
         # Persist it. Holding the token only in memory meant a restart lost the
         # session, and the recorder, which reads .env, never saw it at all.

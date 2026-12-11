@@ -187,27 +187,26 @@ SECRET_KEYS = (TOKEN_KEY, "KITE_ACCESS_TOKEN", "ZERODHA_API_KEY", "KITE_API_KEY"
                "ZERODHA_API_SECRET", "KITE_API_SECRET")
 
 
-def _overridden_by_shell():
-    """Names where the live environment disagrees with the .env file.
+def _shadowed_by_shell():
+    """Names where the shell disagrees with .env, which the file now wins.
 
-    load_dotenv does not replace a variable that is already set, so a value
-    exported in a shell profile quietly wins over the file. Editing .env then
-    changes nothing, the file looks correct, and the login keeps failing for a
-    reason nothing on screen mentions. Compares only for equality; no value is
-    read out or printed.
+    Worth reporting even though it no longer breaks anything. credential()
+    prefers the file, so the shell value is ignored, but anyone who exported a
+    token on purpose should know it is not the one being used. Compares for
+    equality only; no value is read out or printed.
     """
     try:
         from dotenv import dotenv_values
         in_file = dotenv_values(ENV_FILE)
     except Exception:
         return []
-    clashes = []
+    shadowed = []
     for name in SECRET_KEYS:
         stored = (in_file.get(name) or "").strip()
         live = (os.getenv(name) or "").strip()
         if stored and live and stored != live:
-            clashes.append(name)
-    return clashes
+            shadowed.append(name)
+    return shadowed
 
 
 def _explain_rejection(key, token):
@@ -233,14 +232,12 @@ def _explain_rejection(key, token):
     except OSError:
         print(f"  {ENV_FILE} could not be read.")
 
-    clashes = _overridden_by_shell()
-    if clashes:
-        explained = True
-        print(f"  The shell is overriding .env for: {', '.join(clashes)}")
-        print("    load_dotenv leaves a variable alone if it is already set, so a")
-        print("    value exported in your shell profile beats the file you just")
-        print("    edited. Clear it and try again:")
-        for name in clashes:
+    shadowed = _shadowed_by_shell()
+    if shadowed:
+        print(f"  Your shell also sets, with a different value: {', '.join(shadowed)}")
+        print("    The .env file wins, so this is not the cause, but the exported")
+        print("    value is not the one in use. Clear it to avoid confusion:")
+        for name in shadowed:
             print(f"      unset {name}")
 
     for label, value in (("api key", key), ("access token", token)):
@@ -252,7 +249,7 @@ def _explain_rejection(key, token):
     # Only when nothing above accounted for it. Listing every possible cause
     # under one that has already been identified is how a diagnostic stops
     # being read.
-    if not explained and not clashes:
+    if not explained:
         print("  If the file is today's and the shell is not overriding it, the")
         print("  remaining cause is a mismatch: the token was issued to a different")
         print("  app than ZERODHA_API_KEY names, or a request token was pasted in")

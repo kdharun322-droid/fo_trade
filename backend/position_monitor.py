@@ -494,6 +494,40 @@ def broker_live():
                 and credential("KITE_ACCESS_TOKEN", "ZERODHA_ACCESS_TOKEN"))
 
 
+SESSION_TTL_SECONDS = 60
+_session_state = {"at": 0.0, "ok": None, "reason": ""}
+
+
+def broker_session(force=False):
+    """Whether the stored credentials actually open a session, not merely exist.
+
+    broker_live above answers only whether a key and a token are present, and
+    presence is not validity. A Kite token lasts one trading day, so every
+    morning the desk holds credentials that exist and do not work. Reporting
+    those as connected puts "Kite connected" in the header above a screen where
+    nothing loads, and leaves the order ticket enabled against a dead session.
+
+    Cached for a minute. The frontend polls health, and asking Kite who we are
+    on every poll is how a rate limit arrives.
+    """
+    import time as _time
+
+    if not broker_live():
+        return False, "No Kite credentials stored."
+    now = _time.time()
+    if not force and _session_state["ok"] is not None \
+            and now - _session_state["at"] < SESSION_TTL_SECONDS:
+        return _session_state["ok"], _session_state["reason"]
+    try:
+        import broker
+        broker.session().profile()
+        ok, reason = True, ""
+    except Exception as error:
+        ok, reason = False, str(error)
+    _session_state.update({"at": now, "ok": ok, "reason": reason})
+    return ok, reason
+
+
 def _exit_order(position, product="MIS"):
     """Send a market SELL to close one long option leg, returning the order id.
 
