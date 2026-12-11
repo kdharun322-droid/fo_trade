@@ -26,7 +26,20 @@ from strategy import generate_signal
 
 load_dotenv()
 app = Flask(__name__)
-CORS(app)
+
+# Only the desk's own pages may call this API from a browser.
+#
+# A bare CORS(app) reflects whatever Origin it is sent, which means any website
+# open in any tab can POST to /api/place-order, /api/portfolio/square-off-all or
+# /api/risk/cap and have the browser hand back the reply. Nothing here
+# authenticates the caller, and the process holds a live Kite session, so the
+# origin list is the whole of the check. The desk is served on port 3000; set
+# FO_ALLOWED_ORIGINS (comma separated) if you serve it from somewhere else.
+DESK_ORIGINS = [origin.strip() for origin in
+                (os.getenv('FO_ALLOWED_ORIGINS')
+                 or 'http://localhost:3000,http://127.0.0.1:3000').split(',')
+                if origin.strip()]
+CORS(app, origins=DESK_ORIGINS, supports_credentials=False)
 logging.basicConfig(level=logging.INFO)
 
 config = ConfigManager()
@@ -682,4 +695,27 @@ def mode():
 
 
 if __name__ == '__main__':
-    app.run(debug=True, host='0.0.0.0', port=5001)
+    # Loopback only, and the debugger off.
+    #
+    # host='0.0.0.0' put an unauthenticated order desk on every interface of
+    # the machine: anything on the same Wi-Fi could place an order, square the
+    # book off, or POST /api/risk/cap to switch the daily cap off. Nothing was
+    # gained by it either -- the frontend asks for http://localhost:5001, so it
+    # has only ever worked from this machine anyway.
+    #
+    # debug=True additionally serves Werkzeug's interactive console on any
+    # unhandled exception, inside a process that holds a live Kite access
+    # token. The reloader is the part that was actually wanted -- it is what
+    # lets a refreshed token take effect without a restart -- so that is kept
+    # and the debugger is not.
+    #
+    # FO_HOST is there for the deliberate case (a tablet on the desk, say).
+    # Putting this on a real interface means publishing an order desk that
+    # asks nobody for a password, so it has to be typed out on purpose.
+    host = os.getenv('FO_HOST') or '127.0.0.1'
+    if host not in ('127.0.0.1', 'localhost', '::1'):
+        logging.warning(
+            "Serving on %s. This API has no authentication and can place "
+            "real orders -- anyone who can reach this port can trade your "
+            "account.", host)
+    app.run(debug=False, use_reloader=True, host=host, port=5001)
