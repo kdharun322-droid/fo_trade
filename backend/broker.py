@@ -110,6 +110,14 @@ def _position(row):
     bought = _number(row.get("buy_value"))
     sold = _number(row.get("sell_value"))
     realised = _number(row.get("realised")) or (round(sold - bought, 2) if not quantity else 0.0)
+    # What this leg did today, as against what it has done since it was opened.
+    # Kite's m2m is already the day figure: it baselines a carried position at
+    # the previous close and handles a leg both carried and added to today,
+    # which a formula here could not. close_price is 0 on a leg opened today,
+    # where m2m and pnl agree. Only a missing m2m falls back to lifetime pnl --
+    # a zero m2m is a real answer, meaning nothing has moved since the close.
+    m2m = row.get("m2m")
+    day_pnl = _number(m2m) if m2m is not None else _number(row.get("pnl"))
     return {
         "tradingsymbol": row.get("tradingsymbol"),
         "exchange": row.get("exchange"),
@@ -121,6 +129,9 @@ def _position(row):
         "value": _number(row.get("value")),
         "pnl": _number(row.get("pnl")),
         "m2m": _number(row.get("m2m")),
+        "close_price": _number(row.get("close_price")),
+        "carried": bool(_number(row.get("close_price"))),
+        "day_pnl": day_pnl,
         "realised": realised,
         "unrealised": round(_number(row.get("pnl")) - realised, 2),
         "buy_quantity": int(row.get("buy_quantity") or 0),
@@ -148,10 +159,16 @@ def positions():
         "closed": sorted(closed, key=lambda item: -abs(item["pnl"])),
         "day": day,
         "totals": {
+            # Lifetime, which is what a position's P&L means on the screen.
             "open_pnl": round(sum(row["pnl"] for row in open_legs), 2),
             "closed_pnl": round(sum(row["pnl"] for row in closed), 2),
             "pnl": round(sum(row["pnl"] for row in net), 2),
+            # Today only, which is what a daily loss cap means.
+            "open_day_pnl": round(sum(row["day_pnl"] for row in open_legs), 2),
+            "closed_day_pnl": round(sum(row["day_pnl"] for row in closed), 2),
+            "day_pnl": round(sum(row["day_pnl"] for row in net), 2),
             "open_legs": len(open_legs),
+            "carried_legs": sum(1 for row in open_legs if row["carried"]),
         },
     }
 

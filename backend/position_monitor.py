@@ -154,17 +154,34 @@ def account_day(force=False):
     further = 0.0
     unbounded = 0
     for leg in legs:
+        # Priced from today's starting mark, not from entry. On a leg carried
+        # overnight the entry value includes a loss already taken on an earlier
+        # day; what today can still lose is what the leg was worth at the
+        # previous close. A leg opened today has no close to use, and its entry
+        # is the right figure.
+        baseline = leg.get("close_price") or leg["average_price"]
         if leg["quantity"] > 0:
-            further += leg["average_price"] * leg["quantity"]
+            further += baseline * leg["quantity"]
         else:
-            further += abs(leg["average_price"] * leg["quantity"])
+            further += abs(baseline * leg["quantity"])
             unbounded += 1
 
+    # The day figures, not the lifetime ones. A position carried overnight
+    # arrives with its whole history in pnl, and counting that as today's
+    # result shuts the desk every morning for a loss that was taken weeks ago
+    # -- in the wrong direction, too, since a carried leg that moved in your
+    # favour overnight still reads as a large loss. The lifetime numbers stay
+    # alongside, because that is what a position's P&L means on the screen.
+    totals = book["totals"]
     value = {
-        "realised": book["totals"]["closed_pnl"],
-        "open_pnl": book["totals"]["open_pnl"],
-        "day": book["totals"]["pnl"],
+        "realised": totals.get("closed_day_pnl", totals["closed_pnl"]),
+        "open_pnl": totals.get("open_day_pnl", totals["open_pnl"]),
+        "day": totals.get("day_pnl", totals["pnl"]),
+        "realised_lifetime": totals["closed_pnl"],
+        "open_pnl_lifetime": totals["open_pnl"],
+        "lifetime": totals["pnl"],
         "open_legs": len(legs),
+        "carried_legs": totals.get("carried_legs", 0),
         "committed": round(further, 2),
         "unbounded_legs": unbounded,
     }
@@ -223,6 +240,10 @@ def risk_state(pending_risk=0):
         "source": source,
         "open_legs": (account or {}).get("open_legs", len(_open)),
         "unbounded_legs": (account or {}).get("unbounded_legs", 0),
+        # Carried in from an earlier day. Reported so the screen can say why a
+        # position showing a large loss contributes nothing to today's figure.
+        "carried_legs": (account or {}).get("carried_legs", 0),
+        "carried_pnl": (account or {}).get("open_pnl_lifetime", 0.0),
         "realised": realised,
         "booked": booked,
         "open_pnl": open_pnl,

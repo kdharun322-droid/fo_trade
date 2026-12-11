@@ -150,6 +150,13 @@ function RiskCap({ risk, onChange, saving }) {
         <span>ON THE BOOK <b>{rupees(risk.committed)}</b></span>
         <span>WORST CASE <b className="negative">{rupees(risk.worst_case)}</b></span>
       </div>
+      {risk.carried_legs > 0 && (
+        <p className="cap-carried">
+          {risk.carried_legs} leg{risk.carried_legs === 1 ? '' : 's'} carried in from an earlier
+          day, {rupees(risk.carried_pnl)} since entry. Today&rsquo;s figure starts from
+          yesterday&rsquo;s close, so that is not counted again here.
+        </p>
+      )}
     </div>
   );
 }
