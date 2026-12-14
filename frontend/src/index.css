@@ -152,6 +152,30 @@ button { color: inherit; }
 .watch-name { flex: 1; font: 600 11px 'DM Mono', monospace; }
 .watch-name small { display: block; margin-top: 2px; color: #8c826f; font: 9px 'DM Mono', monospace; }
 .watch-arrow { color: var(--tomato); }
+.forecast-card { background: #efe7d4; }
+.forecast-card .watch-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.forecast-body { padding: 0 15px 15px; border-top: 1px solid #d7c7a8; }
+.forecast-call { display: grid; gap: 3px; padding: 13px 0 11px; }
+.forecast-call strong { font: 600 21px 'Space Grotesk', sans-serif; letter-spacing: .01em; }
+.forecast-call small { color: #8c826f; font: 9px/1.5 'DM Mono', monospace; }
+.forecast-points { font: 500 12px 'DM Mono', monospace; }
+.forecast-up strong, .forecast-up .forecast-points { color: var(--green); }
+.forecast-down strong, .forecast-down .forecast-points { color: var(--tomato); }
+.forecast-none strong, .forecast-none .forecast-points { color: #8c826f; }
+.forecast-votes { display: grid; gap: 5px; margin: 0 0 11px; padding: 9px 0 0; list-style: none; border-top: 1px dashed #cdbfa2; }
+.forecast-votes li { display: flex; align-items: center; gap: 7px; font: 10px 'DM Mono', monospace; color: #5f5849; }
+.forecast-votes b { margin-left: auto; color: #8c826f; font-weight: 500; }
+.forecast-votes em { padding: 1px 4px; border-radius: 2px; background: #e6dcc6; color: #8c826f; font: 8px 'DM Mono', monospace; font-style: normal; letter-spacing: .04em; }
+.vote-up { color: var(--green); }
+.vote-down { color: var(--tomato); }
+.forecast-hurdle { margin: 0; padding: 9px 11px; border-left: 3px solid #b5a484; background: #e6dcc6; color: #6b6353; font: 10px/1.6 'DM Mono', monospace; }
+.forecast-hurdle.covers { border-left-color: var(--green); background: #e2eee8; color: #16614f; }
+.forecast-hurdle b { font-weight: 500; }
+.forecast-record { margin-top: 11px; padding-top: 10px; border-top: 1px solid #d7c7a8; }
+.forecast-record p { margin: 0; color: #6b6353; font: 10px/1.65 'DM Mono', monospace; }
+.forecast-record b { font-weight: 500; color: var(--ink); }
+.forecast-caveat { margin-top: 7px !important; color: #8c826f !important; font-style: italic; }
+.forecast-waiting { margin: 13px 0 0; color: #6b6353; font: 10px/1.6 'DM Mono', monospace; }
 .options-card { padding: 16px; border-radius: 7px; background: var(--tomato); color: #fff7e9; box-shadow: 0 7px 18px #9f342520; }
 .options-card .eyebrow { color: #f7c3ac; }
 .options-heading h2 { color: #fff8eb; }

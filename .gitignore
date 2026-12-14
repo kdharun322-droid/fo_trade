@@ -67,3 +67,6 @@ backend/positions.tmp
 # Recorded market data — yours, and it gets large
 backend/market_data/
 backend/logs/
+
+# Fitted forecast model: derived from recorded bars, refitted daily.
+backend/forecast_model.json

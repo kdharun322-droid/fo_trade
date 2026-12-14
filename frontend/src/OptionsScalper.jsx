@@ -221,6 +221,117 @@ function SignalCard({ signal, lots, onLotsChange, onTake, taking, risk, onLive, 
   );
 }
 
+// Pinned to NIFTY on purpose. The track record shown underneath was measured on
+// NIFTY and on nothing else, so drawing this for whatever symbol the desk
+// happens to be on would lend another index a hit rate it never earned.
+function ForecastCard({ reading }) {
+  if (!reading) return null;
+
+  const measured = reading.measured || {};
+  const confident = measured.confident || {};
+  const everyBar = measured.every_bar || {};
+
+  const skill = (
+    <div className="forecast-record">
+      <p>
+        On <b>{measured.holdout_sessions}</b> sessions it was never fitted on
+        ({measured.holdout_from} to {measured.holdout_to}), the strongest tenth of
+        readings were right <b>{confident.hit_rate}%</b> of the time and moved{' '}
+        <b>{confident.edge_points} points</b> the predicted way on average
+        (p = {confident.p_value}). Across every reading: {everyBar.hit_rate}%,{' '}
+        {everyBar.edge_points} points.
+      </p>
+      <p className="forecast-caveat">{measured.note}</p>
+    </div>
+  );
+
+  if (!reading.ready) {
+    return (
+      <section className="watch-card forecast-card">
+        <div className="watch-heading">
+          <div>
+            <div className="eyebrow">NEXT 60 MINUTES · NIFTY</div>
+            <h2>Forecast</h2>
+          </div>
+        </div>
+        <div className="forecast-body">
+          <p className="forecast-waiting">{reading.reason}</p>
+          {skill}
+        </div>
+      </section>
+    );
+  }
+
+  const up = reading.direction === 'up';
+  const down = reading.direction === 'down';
+  const points = Number(reading.expected_points || 0);
+
+  return (
+    <section className="watch-card forecast-card">
+      <div className="watch-heading">
+        <div>
+          <div className="eyebrow">NEXT {reading.horizon_minutes} MINUTES · NIFTY</div>
+          <h2>Forecast</h2>
+        </div>
+        <span className="watch-count">{reading.at?.slice(11, 16)}</span>
+      </div>
+
+      <div className="forecast-body">
+        <div className={`forecast-call ${up ? 'forecast-up' : down ? 'forecast-down' : 'forecast-none'}`}>
+          <strong>{reading.direction === 'no view' ? 'No view' : up ? 'Up' : down ? 'Down' : 'Flat'}</strong>
+          <span className="forecast-points">
+            {reading.direction === 'no view'
+              ? 'nothing is firing'
+              : `${points > 0 ? '+' : ''}${points.toFixed(1)} pts from ${whole(reading.spot)}`}
+          </span>
+          {reading.direction !== 'no view' && reading.historical_hit_up != null && (
+            <small>
+              readings this strong closed higher {Number(reading.historical_hit_up).toFixed(1)}% of
+              the time ({reading.band_observations} of them)
+            </small>
+          )}
+        </div>
+
+        {reading.firing > 0 && (
+          <ul className="forecast-votes">
+            {/* The arrow is which way the candidate pushes the reading, not
+                which way it fired. A candidate whose measured edge is negative
+                fired one way and counts the other, which is worth saying out
+                loud rather than drawing an arrow that argues with its number. */}
+            {reading.agreeing.map((vote) => {
+              const push = Number(vote.measured_edge) * (vote.direction === 'up' ? 1 : -1);
+              const inverted = Number(vote.measured_edge) < 0;
+              return (
+                <li key={vote.candidate}>
+                  <span className={push > 0 ? 'vote-up' : 'vote-down'}>{push > 0 ? '▲' : '▼'}</span>
+                  {vote.candidate}
+                  {inverted && <em title="It fired the other way; historically that was wrong, so it counts this way">read inverted</em>}
+                  <b>{Math.abs(push).toFixed(2)}</b>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        <p className={reading.covers_cost ? 'forecast-hurdle covers' : 'forecast-hurdle'}>
+          Trading this costs <b>{Number(reading.cost_hurdle_points || 0).toFixed(1)} index points</b> in
+          spread, brokerage and taxes.{' '}
+          {reading.covers_cost
+            ? 'This reading clears that.'
+            : 'This reading does not clear that, so it is information, not a trade.'}
+        </p>
+
+        {skill}
+
+        <p className="chain-footnote">
+          Fitted through {reading.fitted_through} on {reading.fitted_sessions} sessions.
+          Nothing here places an order.
+        </p>
+      </div>
+    </section>
+  );
+}
+
 export default function OptionsScalper() {
   const [universe, setUniverse] = useState({ indices: DEFAULT_WATCH, stocks: [] });
   const [underlying, setUnderlying] = useState('NIFTY');
@@ -238,7 +349,21 @@ export default function OptionsScalper() {
   const [connected, setConnected] = useState(false);
   const [positionsToken, setPositionsToken] = useState(0);
   const [risk, setRisk] = useState(null);
+  const [forecast, setForecast] = useState(null);
   const latest = useRef(0);
+
+  // The server caches a reading for a minute, so this poll is cheap, and the
+  // bars behind it are five minutes wide anyway. It is read on its own clock
+  // rather than with the scan, because it answers a different question.
+  useEffect(() => {
+    let alive = true;
+    const read = () => axios.get(`${API}/forecast`, { params: { symbol: 'NIFTY' } })
+      .then((response) => { if (alive) setForecast(response.data); })
+      .catch(() => { if (alive) setForecast(null); });
+    read();
+    const timer = window.setInterval(read, 60000);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, []);
 
   // The cap gates the Track button, so it has to be current before a trade, not after.
   useEffect(() => {
@@ -451,6 +576,8 @@ export default function OptionsScalper() {
         </div>
 
         <aside className="secondary-column">
+          <ForecastCard reading={forecast} />
+
           <section className="watch-card">
             <div className="watch-heading">
               <div>

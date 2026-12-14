@@ -8,6 +8,7 @@ from flask_cors import CORS
 from kiteconnect import KiteConnect
 
 import broker
+import forecaster
 import ticker
 from credentials import credential
 from backtest_engine import BacktestEngine
@@ -54,6 +55,16 @@ WATCHLIST = ['NIFTY', 'BANKNIFTY', 'FINNIFTY', 'SENSEX']
 def _fail(message, status=502):
     logging.exception(message)
     return jsonify({'error': message}), status
+
+
+@app.route('/api/forecast', methods=['GET'])
+def forecast_reading():
+    """Which way the index is leaning, with what that forecast has been worth.
+
+    Never an instruction. The reply carries the measured holdout skill and the
+    cost hurdle on every call so the screen cannot show the number alone.
+    """
+    return jsonify(forecaster.reading(request.args.get('symbol') or 'NIFTY'))
 
 
 @app.route('/api/ticks', methods=['GET'])
@@ -733,4 +744,7 @@ if __name__ == '__main__':
             "Serving on %s. This API has no authentication and can place "
             "real orders -- anyone who can reach this port can trade your "
             "account.", host)
+    # Fit the forecast now rather than on whoever opens the desk first. It
+    # returns at once when a current model is already on disk.
+    forecaster.warm()
     app.run(debug=False, use_reloader=True, host=host, port=5001)
