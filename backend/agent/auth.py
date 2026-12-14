@@ -1,6 +1,7 @@
 """Refresh the daily Kite access token with one command.
 
-    python -m agent.auth refresh      # log in, store the new token, restart the recorder
+    python -m agent.auth refresh      # log in and store today's token
+    python -m agent.auth refresh --force   # replace a token that still works
     python -m agent.auth check        # is the stored token still good
 
 A Kite access token is valid for one trading day. Everything around that can be
@@ -9,7 +10,8 @@ would mean keeping your Zerodha password and second factor in a file on this
 machine, which hands your brokerage account to anything that can read it, and
 Zerodha's terms do not allow it either. So the browser does the login, and this
 does the rest: builds the URL, catches the redirect, exchanges the request
-token, writes the result and restarts the recorder.
+token and writes the result. A running recorder and desk notice the new file
+for themselves, so nothing has to be restarted.
 
 The token is never printed or logged. It goes from the exchange straight into
 .env, which is written with owner-only permissions.
@@ -108,6 +110,56 @@ def _catch_redirect(port, path, timeout=WAIT_SECONDS):
     return caught.get("token")
 
 
+def _stored_token():
+    """Today's token as the file has it now, ignoring anything cached."""
+    import credentials
+
+    credentials.forget()          # The .env may have changed under this process.
+    return credentials.credential(TOKEN_KEY, "KITE_ACCESS_TOKEN")
+
+
+def _token_works(token=None):
+    """Does the stored token open a session? Returns (ok, user_id). Never prints.
+
+    Quiet on purpose: refresh() uses this to decide whether there is anything
+    to do, and a failure there is the normal case rather than news.
+    """
+    key, _ = _credentials()
+    token = token or _stored_token()
+    if not key or not token:
+        return False, None
+    try:
+        from kiteconnect import KiteConnect
+        client = KiteConnect(api_key=key)
+        client.set_access_token(token)
+        return True, client.profile().get("user_id", "unknown")
+    except Exception:
+        return False, None
+
+
+def _await_stored_token(previous, timeout=WAIT_SECONDS):
+    """Watch .env for a working token that someone else wrote.
+
+    Kite redirects to port 5001 whoever started the login, so when the desk is
+    running it is the desk that receives the request token and stores it --
+    /api/kite-callback does the exchange and calls write_token. This process
+    never sees the redirect at all and used to sit asking for a paste that was
+    no longer needed, with no way to tell that the login had already worked.
+
+    So when the port is busy, watch the file instead of giving up on it.
+    """
+    waited = 0.0
+    while waited < timeout:
+        threading.Event().wait(1.0)
+        waited += 1.0
+        current = _stored_token()
+        if current and current != previous:
+            ok, user = _token_works(current)
+            if ok:
+                return user
+    return None
+
+
 def _request_token_by_hand():
     """Fallback when the redirect cannot be caught: paste the URL you landed on."""
     print("\nPaste the URL your browser ended up at (or just the request_token):")
@@ -123,7 +175,7 @@ def _request_token_by_hand():
     return raw
 
 
-def refresh(open_browser=True):
+def refresh(open_browser=True, force=False):
     from kiteconnect import KiteConnect
 
     key, secret = _credentials()
@@ -131,6 +183,18 @@ def refresh(open_browser=True):
         print(f"ZERODHA_API_KEY and ZERODHA_API_SECRET must both be in {ENV_FILE}.")
         print("The secret is needed to exchange the request token; it is not the access token.")
         return False
+
+    # Ask whether there is anything to do before sending anyone to a login
+    # page. The token lasts a trading day, so a second run on the same day has
+    # nothing to get, and this used to open the browser and wait regardless --
+    # which reads as though the first one had failed.
+    previous = _stored_token()
+    if not force:
+        working, user = _token_works(previous)
+        if working:
+            print(f"The stored token already works, logged in as {user}.")
+            print("Nothing to do. Use  ./fo auth refresh --force  to replace it anyway.")
+            return True
 
     client = KiteConnect(api_key=key)
     url = client.login_url()
@@ -144,7 +208,13 @@ def refresh(open_browser=True):
     request_token = _catch_redirect(REDIRECT_PORT, REDIRECT_PATH)
     if not request_token:
         print(f"Nothing caught on port {REDIRECT_PORT} "
-              f"(it may be in use, or the redirect goes elsewhere).")
+              f"(it may be in use, most likely by the desk itself).")
+        print("Watching the token file, in case the desk takes the redirect...")
+        user = _await_stored_token(previous)
+        if user:
+            print(f"\nThe desk caught the redirect and stored the token. "
+                  f"Logged in as {user}.")
+            return True
         request_token = _request_token_by_hand()
     if not request_token:
         print("No request token, so nothing was changed.")
@@ -160,16 +230,24 @@ def refresh(open_browser=True):
     write_token(session["access_token"])
     print(f"Stored a new access token in {ENV_FILE} (not shown here).")
     print(f"Logged in as {session.get('user_id', 'unknown')}.")
-    restart_recorder()
+    print("A running recorder and desk will pick it up by themselves.")
     return True
 
 
 def restart_recorder():
-    """Bounce the daemon so it picks up the new token.
+    """Bounce the daemon. No longer needed after a refresh, and not called there.
 
-    It reads .env once at import, so a long-running recorder keeps using the
-    expired token until it restarts. Automating the refresh without this would
-    leave the one thing it is for still broken.
+    This used to run on every refresh, because the recorder read .env once at
+    import and would otherwise keep using the expired token. That stopped being
+    true: credential() re-reads the file whenever its mtime moves, and
+    _kite_client() is rebuilt on every pass, so a running recorder picks up a
+    new token within a minute on its own.
+
+    Restarting it anyway is not free. It costs the chain snapshot in flight and
+    drops the wake assertion for a moment, and a refresh during market hours is
+    exactly when that data is least replaceable -- open interest, the book and
+    the implied vol have no history endpoint behind them. Kept because it is
+    worth having to hand when a recorder really is wedged.
     """
     import subprocess
     label = "com.fotrade.recorder"
@@ -282,7 +360,7 @@ def check():
 if __name__ == "__main__":
     command = sys.argv[1] if len(sys.argv) > 1 else "check"
     if command == "refresh":
-        sys.exit(0 if refresh() else 1)
+        sys.exit(0 if refresh(force="--force" in sys.argv) else 1)
     elif command == "check":
         sys.exit(0 if check() else 1)
     else:

@@ -13,7 +13,7 @@ fi
 if [ -z "$1" ]; then
   echo "usage: ./fo <command> [args]"
   echo
-  echo "  ./fo auth refresh      get today's Kite token and restart the recorder"
+  echo "  ./fo auth refresh      get todays Kite token (--force to replace a working one)"
   echo "  ./fo auth check        is the stored token still good"
   echo "  ./fo collect check     are the credentials working, and what is the real spread"
   echo "  ./fo collect status    what has been recorded so far"
