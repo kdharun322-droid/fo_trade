@@ -201,5 +201,48 @@ class EveryCandidateHasTheSameShape(unittest.TestCase):
             self.assertEqual(getattr(signal_zoo, name)(bars([100.0, 101.0])), [], name)
 
 
+class NoCandidateIsAnotherOneBackwards(unittest.TestCase):
+    """A fade listed beside its parent is one fact that gets counted twice.
+
+    The ensemble weights each candidate by its measured edge and sums the
+    weighted votes, so an entry that fires on exactly the same bars with the
+    sign flipped pushes the score twice for one piece of evidence -- and hunt,
+    counting how many candidates it tried, understates how many false
+    positives chance should produce. Five such pairs were in this list and
+    were removed; this is what stops them coming back.
+
+    A signal that works backwards is kept by its parent carrying a negative
+    measured edge, which says the same thing in one entry.
+    """
+
+    def _votes(self, rows):
+        return {label: dict(build(rows)) for label, build in signal_zoo.CANDIDATES}
+
+    def test_no_two_candidates_fire_on_the_same_bars_with_opposite_signs(self):
+        rows = two_sessions([100 + (index % 13) * 6 for index in range(90)],
+                            [120 - (index % 17) * 5 for index in range(90)])
+        votes = self._votes(rows)
+        labels = [label for label, _ in signal_zoo.CANDIDATES]
+        for position, first in enumerate(labels):
+            for second in labels[position + 1:]:
+                one, other = votes[first], votes[second]
+                if not one or set(one) != set(other):
+                    continue
+                self.assertFalse(
+                    all(one[bar] == -other[bar] for bar in one),
+                    f"{first} is {second} backwards: the same bars with the sign "
+                    f"flipped, so the ensemble counts one fact as two")
+
+    def test_the_removed_inverses_are_not_back_under_their_old_names(self):
+        gone = {"opening range fade", "gap fade", "reversal 30m",
+                "reversal 60m", "TWAP fade 1.5x"}
+        present = {label for label, _ in signal_zoo.CANDIDATES}
+        self.assertEqual(gone & present, set())
+
+    def test_the_candidate_names_are_unique(self):
+        labels = [label for label, _ in signal_zoo.CANDIDATES]
+        self.assertEqual(len(labels), len(set(labels)))
+
+
 if __name__ == "__main__":
     unittest.main()

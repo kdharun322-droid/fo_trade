@@ -458,17 +458,26 @@ def macd_divergence(bars, fast=12, slow=26, signal=9, lookback=12):
     return events
 
 
+# Each fade/reverse variant fired on exactly the same bars as its parent with
+# the sign flipped -- verified over 18,397 bars, all five pairs exact -- so it
+# is the same hypothesis written twice, not a second piece of evidence. Both
+# places that read this list were counting them as two:
+#
+#   ensemble.fit weights every candidate by its measured edge and sums the
+#   weighted votes, so a mirrored pair pushed the score by its weight twice;
+#   a reading showing eight candidates firing was carrying four facts.
+#
+#   hunt counts what it tried to say how many false positives chance alone
+#   should produce, and an inverse is not an independent test.
+#
+# A signal that works backwards is kept by its parent carrying a negative
+# measured edge, which is the same information in one entry instead of two.
 CANDIDATES = [
     ("opening range break", lambda b: opening_range(b, 30)),
-    ("opening range fade", lambda b: opening_range(b, 30, fade=True)),
     ("opening range break 15m", lambda b: opening_range(b, 15)),
     ("gap continuation", lambda b: gap(b, 6)),
-    ("gap fade", lambda b: gap(b, 6, fade=True)),
     ("momentum 30m", lambda b: momentum(b, 6, 6)),
-    ("reversal 30m", lambda b: momentum(b, 6, 6, reverse=True)),
     ("momentum 60m", lambda b: momentum(b, 12, 12)),
-    ("reversal 60m", lambda b: momentum(b, 12, 12, reverse=True)),
-    ("TWAP fade 1.5x", lambda b: twap_extension(b, 1.5, fade=True)),
     ("TWAP follow 1.5x", lambda b: twap_extension(b, 1.5, fade=False)),
     ("squeeze break", lambda b: squeeze_break(b)),
     ("supertrend 10/3", lambda b: supertrend(b, 10, 3.0)),

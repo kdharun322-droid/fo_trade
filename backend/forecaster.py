@@ -1,6 +1,6 @@
 """Serve the ensemble forecast to the desk without making anyone wait for it.
 
-Fitting reads a year of 5-minute bars and runs twenty-five candidates over all
+Fitting reads a year of 5-minute bars and runs twenty candidates over all
 of them, which takes about fifteen seconds. That is fine once a day and
 unacceptable inside a request, so the fitted model is written to disk and
 refitted in the background, and a reading is computed from a short recent
@@ -43,11 +43,12 @@ MEASURED = {
     "holdout_sessions": 40,
     "holdout_from": "2026-10-16",
     "holdout_to": "2026-12-14",
-    "every_bar": {"edge_points": 1.19, "hit_rate": 52.5},
-    "confident": {"edge_points": 6.45, "hit_rate": 59.0, "p_value": 0.0686},
-    "cost_hurdle_points": 11.76,
-    "note": ("Measured on the strongest tenth of readings. It does not cover a "
-             "round trip, so this is a forecast and not a trade signal."),
+    "every_bar": {"edge_points": 1.31, "hit_rate": 52.3},
+    "confident": {"edge_points": 3.46, "hit_rate": 55.6, "p_value": 0.2112},
+    "cost_hurdle_points": 11.67,
+    # The p-value gets its own line on the card, so it is not repeated here.
+    "note": ("Measured on the strongest tenth of readings, and it does not "
+             "cover a round trip. Read it as a lean, not a trade signal."),
 }
 
 # The desk polls. Bars are five minutes wide, so a reading recomputed every few
@@ -63,12 +64,21 @@ _readings = {}                   # symbol -> (computed_at, payload)
 
 
 def _fresh(payload):
-    """A model fitted today, or on the last session, is current enough."""
+    """A model fitted today, or on the last session, and over today's candidates.
+
+    Age is the obvious half. The candidate list is the half that bites: a
+    cached model carrying weights for candidates that no longer exist is not
+    merely out of date, it is wrong, and reading it raises rather than
+    quietly drifting. Refitting costs fifteen seconds once.
+    """
     try:
         fitted = datetime.fromisoformat(payload["fitted_at"]).date()
     except (KeyError, TypeError, ValueError):
         return False
-    return (date.today() - fitted).days <= 3
+    if (date.today() - fitted).days > 3:
+        return False
+    from agent.signal_zoo import CANDIDATES
+    return payload.get("candidates") == sorted(label for label, _ in CANDIDATES)
 
 
 def _load_from_disk():

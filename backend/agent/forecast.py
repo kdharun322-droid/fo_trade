@@ -3,7 +3,7 @@
     python -m agent.forecast validate      # fit on discovery, score on holdout
     python -m agent.forecast now           # today's reading, fitted on history
 
-The split is the point. An ensemble of twenty-five candidates has twenty-five
+The split is the point. An ensemble of twenty candidates has twenty
 ways to fit noise, and a number produced by scoring it on the same bars that
 chose its weights would be meaningless however good it looked. So the holdout
 is cut first, never touched by fit(), and graded once at the end.
@@ -20,6 +20,7 @@ from .ensemble import fit, forecast, grade, score_at, votes_by_index
 from .hunt import HOLDOUT_SESSIONS, _split
 from .report import load_bars
 from .signal_study import cost_hurdle, forward_move
+from .signal_zoo import CANDIDATES
 
 HORIZONS = {6: "30 minutes", 12: "60 minutes"}
 
@@ -76,7 +77,8 @@ def validate(symbol="NIFTY", period="365d", interval="5m",
                             spread_percent=0.25)["index_points_needed"]
 
         print(f"=== {label} ===")
-        print(f"  candidates carrying weight: {len(model['weights'])} of 25 "
+        print(f"  candidates carrying weight: {len(model['weights'])} of "
+              f"{len(CANDIDATES)} "
               f"(the rest fired fewer than 50 times)")
         ranked = sorted(model["weights"].items(), key=lambda row: -abs(row[1]))
         for name, weight in ranked[:5]:

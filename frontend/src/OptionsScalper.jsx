@@ -231,15 +231,23 @@ function ForecastCard({ reading }) {
   const confident = measured.confident || {};
   const everyBar = measured.every_bar || {};
 
+  // A p-value of 0.21 in a parenthesis reads like a footnote. It is the most
+  // important number on the card, so it gets its own sentence in plain words.
+  const established = Number(confident.p_value) <= 0.05;
+
   const skill = (
     <div className="forecast-record">
       <p>
         On <b>{measured.holdout_sessions}</b> sessions it was never fitted on
         ({measured.holdout_from} to {measured.holdout_to}), the strongest tenth of
         readings were right <b>{confident.hit_rate}%</b> of the time and moved{' '}
-        <b>{confident.edge_points} points</b> the predicted way on average
-        (p = {confident.p_value}). Across every reading: {everyBar.hit_rate}%,{' '}
-        {everyBar.edge_points} points.
+        <b>{confident.edge_points} points</b> the predicted way on average.
+        Across every reading: {everyBar.hit_rate}%, {everyBar.edge_points} points.
+      </p>
+      <p className={established ? 'forecast-stat' : 'forecast-stat forecast-unproven'}>
+        {established
+          ? `Chance alone does that well about ${Math.round(confident.p_value * 100)} times in 100 (p = ${confident.p_value}).`
+          : `Chance alone does that well about ${Math.round(confident.p_value * 100)} times in 100 (p = ${confident.p_value}), so this edge is not established.`}
       </p>
       <p className="forecast-caveat">{measured.note}</p>
     </div>

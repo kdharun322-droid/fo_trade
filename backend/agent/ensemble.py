@@ -24,7 +24,7 @@ fitting data, at scores in the same band -- no curve assumed, just the
 historical average for that band.
 
 Two rules keep this from fitting itself to noise, which is the whole danger
-with an ensemble of twenty-five things:
+with an ensemble of twenty things:
 
   * Weights and calibration come only from the slice handed to fit(). The
     caller is responsible for never showing it the holdout, and agent.forecast
@@ -140,6 +140,12 @@ def fit(bars, horizon, candidates=CANDIDATES):
         "bands": _calibrate(bars, votes, weights, horizon),
         "sessions": len({bar["ts"].date() for bar in bars}),
         "bars": len(bars),
+        # Which candidates these weights were fitted over. A cached model
+        # outliving a change to the list is not a stale number, it is a wrong
+        # one: forecast() walks the model's weights and asks votes for each
+        # label, so a dropped candidate raises and a changed one is scored
+        # against a weight measured for something else.
+        "candidates": sorted(label for label, _ in candidates),
     }
 
 
