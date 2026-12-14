@@ -22,6 +22,8 @@ if [ -z "$1" ]; then
   echo "  ./fo schedule status   are the background jobs running"
   echo "  ./fo report            run the backtest harness"
   echo "  ./fo hunt              scan candidate signals"
+  echo "  ./fo forecast now      which way NIFTY is leaning, next 30-60 min"
+  echo "  ./fo forecast validate fit the forecast on history, score it on a holdout"
   echo "  ./fo test              run the regression suite"
   exit 1
 fi
