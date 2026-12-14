@@ -22,6 +22,7 @@ if [ -z "$1" ]; then
   echo "  ./fo schedule status   are the background jobs running"
   echo "  ./fo report            run the backtest harness"
   echo "  ./fo hunt              scan candidate signals"
+  echo "  ./fo test              run the regression suite"
   exit 1
 fi
 command=$1
