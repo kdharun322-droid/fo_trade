@@ -452,6 +452,21 @@ def kite_login():
 def kite_callback():
     try:
         global kite
+        # Build the client if nothing has yet. This used to assume the browser
+        # had passed through /api/kite-login in this same process, which is the
+        # one path that assigns `kite` -- and ./fo auth refresh opens Kite's
+        # login URL directly, so it never does.
+        #
+        # The failure was quiet and expensive. Kite redirects to this route
+        # whoever started the login, so with the desk running the request token
+        # arrived here rather than at the refresh helper's own listener, which
+        # could not bind the port the desk already held. This route then threw
+        # AttributeError on a None, returned 400, and the token -- single use,
+        # good for a few minutes -- was gone. The helper sat waiting for a paste
+        # with no way to say that the thing it was waiting for had just been
+        # dropped by its own backend.
+        if kite is None:
+            kite = KiteConnect(api_key=credential('ZERODHA_API_KEY', 'KITE_API_KEY'))
         session = kite.generate_session(request.args.get('request_token'),
                                        api_secret=credential('ZERODHA_API_SECRET', 'KITE_API_SECRET'))
         kite.set_access_token(session['access_token'])
