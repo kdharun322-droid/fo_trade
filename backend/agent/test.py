@@ -19,6 +19,13 @@ left alone would read, and could overwrite, the real trading book.
 Recorded market data is pointed at the same sandbox, so a test that touches
 the Store cannot append to the collected history.
 
+And agent.ENV_FILE is repointed by hand, which is the one that is not
+obvious. This package's __init__ computes it at import, and that import
+happens before this module's body runs, so setting FO_TRADE_ENV alone leaves
+it holding the real backend/.env -- the file with today's live token in it,
+and the file agent.auth.write_token replaces wholesale. Anything that does
+`from . import ENV_FILE` later picks up the sandbox instead.
+
 Nothing stops a test from reaching the network on its own account -- there is
 no sandbox for that -- but with no credential there is nothing for Kite to
 answer, and every test here stubs its own seam anyway.
@@ -50,6 +57,9 @@ def _sandbox():
     os.environ["POSITIONS_FILE"] = str(Path(root) / "positions.json")
     os.environ["MARKET_DATA_DIR"] = str(Path(root) / "market_data")
     os.environ["FO_TRADE_ENV"] = str(Path(root) / ".env")
+
+    import agent
+    agent.ENV_FILE = Path(os.environ["FO_TRADE_ENV"])
     return root
 
 

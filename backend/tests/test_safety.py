@@ -51,6 +51,21 @@ class NoTestCanReachTheLiveAccount(unittest.TestCase):
         real = Path(position_monitor.__file__).with_name("positions.json")
         self.assertNotEqual(position_monitor.STORE.resolve(), real.resolve())
 
+    def test_the_env_file_the_auth_helper_would_rewrite_is_not_the_real_one(self):
+        """write_token() replaces this file wholesale, token and all.
+
+        agent/__init__ computes ENV_FILE at import, which happens before the
+        runner can set FO_TRADE_ENV, so this is repointed by hand. If that
+        ever stops happening, a test of the refresh flow overwrites the live
+        desk's token and the running desk loses its session.
+        """
+        import agent
+        from agent import auth
+
+        real = Path(position_monitor.__file__).with_name(".env")
+        self.assertNotEqual(Path(agent.ENV_FILE).resolve(), real.resolve())
+        self.assertNotEqual(Path(auth.ENV_FILE).resolve(), real.resolve())
+
     def test_the_recorded_market_data_is_not_the_collected_history(self):
         from agent.store import Store
         real = Path(position_monitor.__file__).with_name("market_data")
